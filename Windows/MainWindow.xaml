@@ -42,7 +42,7 @@
                     <Setter Property="Padding" Value="10,5"/>
                 </Style>
             </Menu.ItemContainerStyle>
-            <MenuItem Header="_File">              remember to chabge the backgroundcolor of the nestedItems
+            <MenuItem Header="_File">
                 <MenuItem Header="_Save" Click="Save_Click" InputGestureText="Ctrl+S"/>
                 <MenuItem Header="_Load" Click="Load_Click"/>
                 <Separator/>

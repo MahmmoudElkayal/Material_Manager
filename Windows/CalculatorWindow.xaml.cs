@@ -154,10 +154,10 @@ namespace ConstructionMaterialManager.Windows
                          TryParsePositiveDecimal(ConcreteDepthBox.Text, out _) &&
                          TryParsePositiveInt(ConcreteCountBox.Text, out _);
 
-            SetBorderValid(ConcreteLengthBox, TryParsePositiveDecimal(ConcreteLengthBox.Text, out _));
-            SetBorderValid(ConcreteWidthBox, TryParsePositiveDecimal(ConcreteWidthBox.Text, out _));
-            SetBorderValid(ConcreteDepthBox, TryParsePositiveDecimal(ConcreteDepthBox.Text, out _));
-            SetBorderValid(ConcreteCountBox, TryParsePositiveInt(ConcreteCountBox.Text, out _));
+            SetBorderValid(ConcreteLengthBox, TryParsePositiveDecimal(ConcreteLengthBox.Text, out _), "Enter a positive number (e.g. 4.5)");
+            SetBorderValid(ConcreteWidthBox, TryParsePositiveDecimal(ConcreteWidthBox.Text, out _), "Enter a positive number (e.g. 0.4)");
+            SetBorderValid(ConcreteDepthBox, TryParsePositiveDecimal(ConcreteDepthBox.Text, out _), "Enter a positive number (e.g. 3.0)");
+            SetBorderValid(ConcreteCountBox, TryParsePositiveInt(ConcreteCountBox.Text, out _), "Enter a positive whole number");
 
             if (ConcreteCalcBtn != null) ConcreteCalcBtn.IsEnabled = valid;
         }
@@ -206,8 +206,8 @@ namespace ConstructionMaterialManager.Windows
             bool countOk = TryParsePositiveInt(SteelCountBox?.Text, out _);
             bool diamOk = SteelDiameterBox?.SelectedItem != null;
 
-            SetBorderValid(SteelLengthBox, lengthOk);
-            SetBorderValid(SteelCountBox, countOk);
+            SetBorderValid(SteelLengthBox, lengthOk, "Enter a positive number (e.g. 12)");
+            SetBorderValid(SteelCountBox, countOk, "Enter a positive whole number");
 
             if (SteelCalcBtn != null) SteelCalcBtn.IsEnabled = lengthOk && countOk && diamOk;
         }
@@ -281,7 +281,7 @@ namespace ConstructionMaterialManager.Windows
                 areaOk = TryParsePositiveDecimal(PaintLengthBox?.Text, out _) &&
                           TryParsePositiveDecimal(PaintHeightBox?.Text, out _);
 
-            SetBorderValid(PaintCoverageBox, coverageOk);
+            SetBorderValid(PaintCoverageBox, coverageOk, "Enter a positive coverage rate (e.g. 12)");
 
             if (PaintCalcBtn != null) PaintCalcBtn.IsEnabled = areaOk && coatsOk && coverageOk;
         }
@@ -345,10 +345,14 @@ namespace ConstructionMaterialManager.Windows
             if (decimal.TryParse(TilesWasteBox?.Text, out decimal waste) && waste >= 5 && waste <= 20)
                 wasteOk = true;
 
-            SetBorderValid(TilesLengthBox, lOk);
-            SetBorderValid(TilesWidthBox, wOk);
+            SetBorderValid(TilesLengthBox, lOk, "Enter a positive number (e.g. 5.0)");
+            SetBorderValid(TilesWidthBox, wOk, "Enter a positive number (e.g. 4.0)");
             if (TilesWasteBox != null)
-                TilesWasteBox.BorderBrush = wasteOk ? Brushes.Gray : Brushes.Red;
+            {
+                bool wasteValid = decimal.TryParse(TilesWasteBox.Text, out decimal w) && w >= 5 && w <= 20;
+                TilesWasteBox.BorderBrush = wasteValid ? Brushes.Gray : Brushes.Red;
+                TilesWasteBox.ToolTip = wasteValid ? null : "Waste must be between 5% and 20%";
+            }
 
             if (TilesCalcBtn != null) TilesCalcBtn.IsEnabled = lOk && wOk && sizeOk && wasteOk;
         }
@@ -375,20 +379,17 @@ namespace ConstructionMaterialManager.Windows
             decimal tileArea = tileSideM * tileSideM;
             decimal tilesExact = roomArea / tileArea * (1 + waste / 100m);
             int tilesCount = (int)Math.Ceiling(tilesExact);
+            decimal orderArea = Math.Round(roomArea * (1 + waste / 100m), 2);
 
             TilesResultText.Text =
                 $"Room Area      : {roomArea:F2} m²\n" +
                 $"Tile Area      : {tileArea:F4} m² ({sizeItem.Content})\n" +
                 $"With {waste}% waste : {tilesCount} tiles  ← Order Quantity\n" +
-                $"Room area in m²: {roomArea:F2} m²  ← Order Quantity (m²)";
+                $"Room area in m²: {orderArea:F2} m²  ← Order Quantity (m²)";
 
-            // For ordering purposes, use room area + waste in m²
-            decimal orderArea = Math.Round(roomArea * (1 + waste / 100m), 2);
             _currentQuantity = orderArea;
             _currentUnit = "m²";
-            OrderQuantityBox.Text = $"{orderArea:F2} ({tilesCount} tiles)";
-            // Store numeric for calculation
-            _currentQuantity = orderArea;
+            OrderQuantityBox.Text = orderArea.ToString("F2");
             UpdateOrderTotal();
         }
 
@@ -406,12 +407,24 @@ namespace ConstructionMaterialManager.Windows
             return int.TryParse(text, out value) && value > 0;
         }
 
-        private void SetBorderValid(TextBox tb, bool valid)
+        private void SetBorderValid(TextBox tb, bool valid, string errorMsg = "")
         {
             if (tb == null) return;
-            tb.BorderBrush = string.IsNullOrEmpty(tb.Text)
-                ? Brushes.Gray
-                : (valid ? Brushes.Gray : Brushes.Red);
+            if (string.IsNullOrEmpty(tb.Text))
+            {
+                tb.BorderBrush = Brushes.Gray;
+                tb.ToolTip = null;
+            }
+            else if (valid)
+            {
+                tb.BorderBrush = Brushes.Gray;
+                tb.ToolTip = null;
+            }
+            else
+            {
+                tb.BorderBrush = Brushes.Red;
+                tb.ToolTip = errorMsg;
+            }
         }
 
         #endregion

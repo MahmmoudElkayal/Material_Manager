@@ -1,0 +1,121 @@
+{
+  "Materials": [
+    {
+      "Name": "Cement",
+      "Category": "Concrete",
+      "Unit": "Ton",
+      "UnitPrice": 2500
+    },
+    {
+      "Name": "Sand",
+      "Category": "Concrete",
+      "Unit": "m³",
+      "UnitPrice": 350
+    },
+    {
+      "Name": "Gravel",
+      "Category": "Concrete",
+      "Unit": "m³",
+      "UnitPrice": 450
+    },
+    {
+      "Name": "Rebar 12mm",
+      "Category": "Steel",
+      "Unit": "Ton",
+      "UnitPrice": 38000
+    },
+    {
+      "Name": "Rebar 16mm",
+      "Category": "Steel",
+      "Unit": "Ton",
+      "UnitPrice": 37500
+    },
+    {
+      "Name": "Emulsion Paint",
+      "Category": "Paint",
+      "Unit": "Liter",
+      "UnitPrice": 180
+    },
+    {
+      "Name": "Oil Paint",
+      "Category": "Paint",
+      "Unit": "Liter",
+      "UnitPrice": 280
+    },
+    {
+      "Name": "Ceramic 60x60",
+      "Category": "Tiles",
+      "Unit": "m²",
+      "UnitPrice": 320
+    },
+    {
+      "Name": "Porcelain 80x80",
+      "Category": "Tiles",
+      "Unit": "m²",
+      "UnitPrice": 550
+    },
+    {
+      "Name": "Nails 5cm",
+      "Category": "General",
+      "Unit": "kg",
+      "UnitPrice": 85
+    }
+  ],
+  "Orders": [
+    {
+      "OrderNumber": 1,
+      "MaterialName": "Cement",
+      "Category": "Concrete",
+      "Quantity": 2.200,
+      "Unit": "Ton",
+      "UnitPrice": 2500,
+      "Total": 5500.00,
+      "Date": "2026-03-01T10:30:00",
+      "Status": "Delivered"
+    },
+    {
+      "OrderNumber": 2,
+      "MaterialName": "Rebar 12mm",
+      "Category": "Steel",
+      "Quantity": 0.224,
+      "Unit": "Ton",
+      "UnitPrice": 38000,
+      "Total": 8512.00,
+      "Date": "2026-03-02T14:15:00",
+      "Status": "Pending"
+    },
+    {
+      "OrderNumber": 3,
+      "MaterialName": "Emulsion Paint",
+      "Category": "Paint",
+      "Quantity": 45.00,
+      "Unit": "Liter",
+      "UnitPrice": 180,
+      "Total": 8100.00,
+      "Date": "2026-03-03T09:00:00",
+      "Status": "Pending"
+    },
+    {
+      "OrderNumber": 4,
+      "MaterialName": "Ceramic 60x60",
+      "Category": "Tiles",
+      "Quantity": 52.80,
+      "Unit": "m²",
+      "UnitPrice": 320,
+      "Total": 16896.00,
+      "Date": "2026-03-04T11:45:00",
+      "Status": "Delivered"
+    },
+    {
+      "OrderNumber": 5,
+      "MaterialName": "Sand",
+      "Category": "Concrete",
+      "Quantity": 3.500,
+      "Unit": "m³",
+      "UnitPrice": 350,
+      "Total": 1225.00,
+      "Date": "2026-03-05T16:20:00",
+      "Status": "Pending"
+    }
+  ]
+}
