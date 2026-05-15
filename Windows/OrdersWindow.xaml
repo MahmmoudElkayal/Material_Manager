@@ -1,0 +1,165 @@
+<Window x:Class="ConstructionMaterialManager.Windows.OrdersWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Orders Manager" Height="680" Width="950"
+        MinHeight="550" MinWidth="800"
+        Background="{StaticResource LightBgBrush}"
+        WindowStartupLocation="CenterOwner">
+
+    <Window.Resources>
+        <Style x:Key="OrderRow" TargetType="DataGridRow">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Status}" Value="Delivered">
+                    <Setter Property="Background" Value="#E8F5E9"/>
+                    <Setter Property="Foreground" Value="#2E7D32"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Pending">
+                    <Setter Property="Background" Value="#FFF3E0"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Category}" Value="Steel">
+                    <Setter Property="FontStyle" Value="Normal"/>
+                </DataTrigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#BBDEFB"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+
+        <!-- HEADER -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource PrimaryBrush}" Padding="20,12">
+            <TextBlock Text="📋 Orders Manager" FontSize="18" FontWeight="Bold" Foreground="White"/>
+        </Border>
+
+        <!-- SUMMARY + ACTIONS (bottom) -->
+        <Border DockPanel.Dock="Bottom" Background="White" BorderBrush="#E0E0E0" BorderThickness="0,1,0,0" Padding="15,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Statistics -->
+                <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#E3F2FD" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Orders: " FontWeight="Bold" FontSize="13"/>
+                            <TextBlock x:Name="StatOrderCount" Text="0" FontSize="13" Foreground="{StaticResource AccentBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#F3E5F5" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Total: EGP " FontWeight="Bold" FontSize="13"/>
+                            <TextBlock x:Name="StatTotal" Text="0" FontSize="13" Foreground="{StaticResource TilesBrush}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#FFF3E0" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Pending: " FontWeight="Bold" FontSize="13"/>
+                            <TextBlock x:Name="StatPending" Text="0" FontSize="13" Foreground="#E65100"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#E8F5E9" CornerRadius="4" Padding="10,5">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Delivered: " FontWeight="Bold" FontSize="13"/>
+                            <TextBlock x:Name="StatDelivered" Text="0" FontSize="13" Foreground="{StaticResource SuccessBrush}"/>
+                        </StackPanel>
+                    </Border>
+                </WrapPanel>
+
+                <!-- Action Buttons -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="MarkDeliveredBtn" Content="✔ Mark Delivered"
+                            Click="MarkDelivered_Click"
+                            Style="{StaticResource SuccessButton}" Margin="0,0,8,0"
+                            IsEnabled="False"/>
+                    <Button x:Name="DeleteOrderBtn" Content="✕ Delete"
+                            Click="Delete_Click"
+                            Style="{StaticResource DangerButton}" Margin="0,0,8,0"
+                            IsEnabled="False"/>
+                    <Button Content="📄 Export Summary"
+                            Click="ExportSummary_Click"
+                            Style="{StaticResource PrimaryButton}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- FILTERS -->
+        <GroupBox DockPanel.Dock="Top" Header="Filters &amp; Search" Style="{StaticResource CardGroupBox}" Margin="10,10,10,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Label Content="Search by Material" Style="{StaticResource FormLabel}" Grid.Column="0"/>
+                <Label Content="Category" Style="{StaticResource FormLabel}" Grid.Column="1"/>
+                <Label Content="Status" Style="{StaticResource FormLabel}" Grid.Column="2"/>
+                <Label Content="From Date" Style="{StaticResource FormLabel}" Grid.Column="3"/>
+                <Label Content="To Date" Style="{StaticResource FormLabel}" Grid.Column="4"/>
+
+                <TextBox x:Name="SearchBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
+                         Style="{StaticResource InputTextBox}"
+                         TextChanged="SearchTextBox_TextChanged"/>
+
+                <ComboBox x:Name="CategoryFilter" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                          Style="{StaticResource InputComboBox}"
+                          SelectionChanged="Filter_SelectionChanged">
+                    <ComboBoxItem Content="All" IsSelected="True"/>
+                    <ComboBoxItem Content="Concrete"/>
+                    <ComboBoxItem Content="Steel"/>
+                    <ComboBoxItem Content="Paint"/>
+                    <ComboBoxItem Content="Tiles"/>
+                    <ComboBoxItem Content="General"/>
+                </ComboBox>
+
+                <ComboBox x:Name="StatusFilter" Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
+                          Style="{StaticResource InputComboBox}"
+                          SelectionChanged="Filter_SelectionChanged">
+                    <ComboBoxItem Content="All" IsSelected="True"/>
+                    <ComboBoxItem Content="Pending"/>
+                    <ComboBoxItem Content="Delivered"/>
+                </ComboBox>
+
+                <DatePicker x:Name="FromDatePicker" Grid.Row="1" Grid.Column="3" Margin="0,0,8,0"
+                            SelectedDateChanged="DateFilter_Changed" Width="130"/>
+
+                <DatePicker x:Name="ToDatePicker" Grid.Row="1" Grid.Column="4" Margin="0,0,8,0"
+                            SelectedDateChanged="DateFilter_Changed" Width="130"/>
+
+                <Button Content="Clear Filters" Grid.Row="1" Grid.Column="5"
+                        Click="ClearFilters_Click" Style="{StaticResource PrimaryButton}"/>
+            </Grid>
+        </GroupBox>
+
+        <!-- ORDERS DATAGRID -->
+        <DataGrid x:Name="OrdersDataGrid"
+                  Style="{StaticResource StyledDataGrid}"
+                  RowStyle="{StaticResource OrderRow}"
+                  Margin="10,10,10,0"
+                  SelectionChanged="OrdersDataGrid_SelectionChanged">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="#" Binding="{Binding OrderNumber}" Width="45"/>
+                <DataGridTextColumn Header="Material" Binding="{Binding MaterialName}" Width="150"/>
+                <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="90"/>
+                <DataGridTextColumn Header="Quantity" Binding="{Binding Quantity, StringFormat=N3}" Width="90"/>
+                <DataGridTextColumn Header="Unit" Binding="{Binding Unit}" Width="60"/>
+                <DataGridTextColumn Header="Unit Price" Binding="{Binding UnitPrice, StringFormat=N2}" Width="100"/>
+                <DataGridTextColumn Header="Total (EGP)" Binding="{Binding Total, StringFormat=N2}" Width="110"/>
+                <DataGridTextColumn Header="Date" Binding="{Binding Date, StringFormat=yyyy-MM-dd}" Width="100"/>
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+    </DockPanel>
+</Window>

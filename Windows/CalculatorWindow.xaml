@@ -1,0 +1,363 @@
+<Window x:Class="ConstructionMaterialManager.Windows.CalculatorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Material Calculator" Height="680" Width="750"
+        MinHeight="600" MinWidth="680"
+        Background="{StaticResource LightBgBrush}"
+        WindowStartupLocation="CenterOwner">
+
+    <DockPanel>
+
+        <!-- HEADER -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource PrimaryBrush}" Padding="20,12">
+            <TextBlock Text="🧮 Material Calculator" FontSize="18" FontWeight="Bold" Foreground="White"/>
+        </Border>
+
+        <!-- ORDER CREATION (bottom) -->
+        <GroupBox DockPanel.Dock="Bottom" Header="Create Purchase Order"
+                  Style="{StaticResource CardGroupBox}" Margin="10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Label Content="Material" Style="{StaticResource FormLabel}" Grid.Column="0"/>
+                <Label Content="Quantity" Style="{StaticResource FormLabel}" Grid.Column="1"/>
+                <Label Content="Unit Price (EGP)" Style="{StaticResource FormLabel}" Grid.Column="2"/>
+                <Label Content="Total (EGP)" Style="{StaticResource FormLabel}" Grid.Column="3"/>
+
+                <ComboBox x:Name="MaterialComboBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
+                          Style="{StaticResource InputComboBox}"
+                          DisplayMemberPath="Name"
+                          SelectionChanged="MaterialComboBox_SelectionChanged"/>
+
+                <TextBox x:Name="OrderQuantityBox" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                         Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"/>
+
+                <TextBox x:Name="OrderPriceBox" Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
+                         Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"/>
+
+                <TextBox x:Name="OrderTotalBox" Grid.Row="1" Grid.Column="3" Margin="0,0,8,0"
+                         Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"
+                         FontWeight="Bold"/>
+
+                <Button x:Name="CreateOrderBtn" Grid.Row="1" Grid.Column="4"
+                        Content="Create Order" Click="CreateOrder_Click"
+                        Style="{StaticResource SuccessButton}"
+                        IsEnabled="False"/>
+            </Grid>
+        </GroupBox>
+
+        <!-- CALCULATOR TABS -->
+        <TabControl x:Name="CalculatorTabs" Margin="10,10,10,0"
+                    SelectionChanged="TabControl_SelectionChanged">
+
+            <!-- ===== TAB 1: CONCRETE ===== -->
+            <TabItem Header="🏗 Concrete">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="15">
+                        <GroupBox Header="Concrete Calculator" Style="{StaticResource CardGroupBox}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Label Content="Element Type" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="0"/>
+                                <Label Content="Length (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="1"/>
+
+                                <ComboBox x:Name="ConcreteElementType" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                          Style="{StaticResource InputComboBox}">
+                                    <ComboBoxItem Content="Foundation"/>
+                                    <ComboBoxItem Content="Column"/>
+                                    <ComboBoxItem Content="Beam"/>
+                                    <ComboBoxItem Content="Slab"/>
+                                    <ComboBoxItem Content="Footing"/>
+                                </ComboBox>
+
+                                <TextBox x:Name="ConcreteLengthBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                         Style="{StaticResource InputTextBox}"
+                                         TextChanged="ConcreteInput_Changed" ToolTip="Positive decimal (e.g. 4.5)"/>
+
+                                <Label Content="Width (m)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
+                                <Label Content="Depth / Height (m)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="1"/>
+
+                                <TextBox x:Name="ConcreteWidthBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                         Style="{StaticResource InputTextBox}"
+                                         TextChanged="ConcreteInput_Changed"/>
+
+                                <TextBox x:Name="ConcreteDepthBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,10"
+                                         Style="{StaticResource InputTextBox}"
+                                         TextChanged="ConcreteInput_Changed"/>
+
+                                <Label Content="Quantity (count)" Style="{StaticResource FormLabel}" Grid.Row="4" Grid.Column="0"/>
+
+                                <TextBox x:Name="ConcreteCountBox" Grid.Row="5" Grid.Column="0" Margin="0,0,8,10"
+                                         Style="{StaticResource InputTextBox}"
+                                         TextChanged="ConcreteInput_Changed" ToolTip="Positive whole number"/>
+
+                                <Button x:Name="ConcreteCalcBtn" Grid.Row="6" Grid.ColumnSpan="2"
+                                        Content="Calculate Volume" Click="ConcreteCalc_Click"
+                                        Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"
+                                        IsEnabled="False"/>
+
+                                <!-- Results -->
+                                <Border Grid.Row="7" Grid.ColumnSpan="2" Background="#E3F2FD" CornerRadius="6" Padding="12,10">
+                                    <StackPanel>
+                                        <TextBlock x:Name="ConcreteResultText" Text="Enter values and click Calculate"
+                                                   FontSize="14" Foreground="#1565C0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </GroupBox>
+
+                        <TextBlock Text="Formula: Volume = L × W × D × Count  |  +10% waste factor" 
+                                   FontSize="11" Foreground="#9E9E9E" Margin="5,5,0,0" FontStyle="Italic"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== TAB 2: STEEL ===== -->
+            <TabItem Header="⚙ Steel">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="15">
+                        <GroupBox Header="Steel Reinforcement Calculator" Style="{StaticResource CardGroupBox}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Label Content="Bar Diameter" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="0"/>
+                                <Label Content="Bar Length (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="1"/>
+
+                                <ComboBox x:Name="SteelDiameterBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                          Style="{StaticResource InputComboBox}"
+                                          SelectionChanged="SteelInput_Changed">
+                                    <ComboBoxItem Content="8"/>
+                                    <ComboBoxItem Content="10"/>
+                                    <ComboBoxItem Content="12" IsSelected="True"/>
+                                    <ComboBoxItem Content="16"/>
+                                    <ComboBoxItem Content="20"/>
+                                    <ComboBoxItem Content="25"/>
+                                    <ComboBoxItem Content="32"/>
+                                </ComboBox>
+
+                                <TextBox x:Name="SteelLengthBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="12" Style="{StaticResource InputTextBox}"
+                                         TextChanged="SteelInput_Changed"/>
+
+                                <Label Content="Number of Bars" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
+
+                                <TextBox x:Name="SteelCountBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                         Style="{StaticResource InputTextBox}"
+                                         TextChanged="SteelInput_Changed" ToolTip="Positive whole number"/>
+
+                                <Button x:Name="SteelCalcBtn" Grid.Row="4" Grid.ColumnSpan="2"
+                                        Content="Calculate Weight" Click="SteelCalc_Click"
+                                        Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"
+                                        IsEnabled="False"/>
+
+                                <Border Grid.Row="5" Grid.ColumnSpan="2" Background="#ECEFF1" CornerRadius="6" Padding="12,10">
+                                    <TextBlock x:Name="SteelResultText" Text="Enter values and click Calculate"
+                                               FontSize="14" Foreground="#37474F" TextWrapping="Wrap"/>
+                                </Border>
+                            </Grid>
+                        </GroupBox>
+                        <TextBlock Text="Formula: Weight = (D² / 162) × Length × Count  |  +5% waste factor"
+                                   FontSize="11" Foreground="#9E9E9E" Margin="5,5,0,0" FontStyle="Italic"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== TAB 3: PAINT ===== -->
+            <TabItem Header="🎨 Paint">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="15">
+                        <GroupBox Header="Paint Calculator" Style="{StaticResource CardGroupBox}">
+                            <StackPanel>
+                                <!-- Surface type and coats -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <Label Content="Surface Type" Style="{StaticResource FormLabel}" Grid.Column="0"/>
+                                    <Label Content="Number of Coats" Style="{StaticResource FormLabel}" Grid.Column="1"/>
+
+                                    <ComboBox x:Name="PaintSurfaceType" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                              Style="{StaticResource InputComboBox}">
+                                        <ComboBoxItem Content="Interior Wall"/>
+                                        <ComboBoxItem Content="Exterior Wall"/>
+                                        <ComboBoxItem Content="Ceiling"/>
+                                    </ComboBox>
+
+                                    <ComboBox x:Name="PaintCoatsBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                              Style="{StaticResource InputComboBox}"
+                                              SelectionChanged="PaintInput_Changed">
+                                        <ComboBoxItem Content="1"/>
+                                        <ComboBoxItem Content="2" IsSelected="True"/>
+                                        <ComboBoxItem Content="3"/>
+                                    </ComboBox>
+
+                                    <Label Content="Coverage Rate (m²/liter)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
+                                    <TextBox x:Name="PaintCoverageBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                             Text="12" Style="{StaticResource InputTextBox}"
+                                             TextChanged="PaintInput_Changed" ToolTip="Default: 12 m²/liter"/>
+                                </Grid>
+
+                                <!-- Input mode switch -->
+                                <StackPanel Orientation="Horizontal" Margin="0,5,0,10">
+                                    <RadioButton x:Name="PaintDirectArea" Content="Direct Area (m²)"
+                                                 IsChecked="True" Checked="PaintMode_Changed"
+                                                 FontSize="13" Margin="0,0,20,0"/>
+                                    <RadioButton x:Name="PaintLxH" Content="Length × Height"
+                                                 Checked="PaintMode_Changed" FontSize="13"/>
+                                </StackPanel>
+
+                                <!-- Direct area input -->
+                                <StackPanel x:Name="DirectAreaPanel">
+                                    <Label Content="Surface Area (m²)" Style="{StaticResource FormLabel}"/>
+                                    <TextBox x:Name="PaintAreaBox" Margin="0,0,0,10"
+                                             Style="{StaticResource InputTextBox}"
+                                             TextChanged="PaintInput_Changed"/>
+                                </StackPanel>
+
+                                <!-- L x H input -->
+                                <Grid x:Name="LxHPanel" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Label Content="Length (m)" Style="{StaticResource FormLabel}" Grid.Column="0"/>
+                                    <Label Content="Height (m)" Style="{StaticResource FormLabel}" Grid.Column="1"/>
+                                    <TextBox x:Name="PaintLengthBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                             Style="{StaticResource InputTextBox}" TextChanged="PaintInput_Changed"/>
+                                    <TextBox x:Name="PaintHeightBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                             Style="{StaticResource InputTextBox}" TextChanged="PaintInput_Changed"/>
+                                </Grid>
+
+                                <Button x:Name="PaintCalcBtn" Content="Calculate Paint Needed"
+                                        Click="PaintCalc_Click" Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Left" Width="200" Margin="0,5,0,10"
+                                        IsEnabled="False"/>
+
+                                <Border Background="#F1F8E9" CornerRadius="6" Padding="12,10">
+                                    <TextBlock x:Name="PaintResultText" Text="Enter values and click Calculate"
+                                               FontSize="14" Foreground="#33691E" TextWrapping="Wrap"/>
+                                </Border>
+                            </StackPanel>
+                        </GroupBox>
+                        <TextBlock Text="Formula: Liters = (Area × Coats) / CoverageRate"
+                                   FontSize="11" Foreground="#9E9E9E" Margin="5,5,0,0" FontStyle="Italic"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== TAB 4: TILES ===== -->
+            <TabItem Header="🔲 Tiles">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="15">
+                        <GroupBox Header="Floor / Wall Tiles Calculator" Style="{StaticResource CardGroupBox}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Label Content="Room Length (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="0"/>
+                                <Label Content="Room Width (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="1"/>
+
+                                <TextBox x:Name="TilesLengthBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                         Style="{StaticResource InputTextBox}" TextChanged="TilesInput_Changed"/>
+                                <TextBox x:Name="TilesWidthBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                         Style="{StaticResource InputTextBox}" TextChanged="TilesInput_Changed"/>
+
+                                <Label Content="Tile Size" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
+                                <Label Content="Waste (%)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="1"/>
+
+                                <ComboBox x:Name="TileSizeBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                          Style="{StaticResource InputComboBox}"
+                                          SelectionChanged="TilesInput_Changed">
+                                    <ComboBoxItem Content="20×20" Tag="0.20"/>
+                                    <ComboBoxItem Content="30×30" Tag="0.30"/>
+                                    <ComboBoxItem Content="40×40" Tag="0.40" IsSelected="True"/>
+                                    <ComboBoxItem Content="60×60" Tag="0.60"/>
+                                    <ComboBoxItem Content="80×80" Tag="0.80"/>
+                                </ComboBox>
+
+                                <TextBox x:Name="TilesWasteBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="10" Style="{StaticResource InputTextBox}"
+                                         TextChanged="TilesInput_Changed" ToolTip="Range: 5–20%"/>
+
+                                <Button x:Name="TilesCalcBtn" Grid.Row="4" Grid.ColumnSpan="2"
+                                        Content="Calculate Tiles" Click="TilesCalc_Click"
+                                        Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"
+                                        IsEnabled="False"/>
+
+                                <Border Grid.Row="5" Grid.ColumnSpan="2" Background="#F3E5F5" CornerRadius="6" Padding="12,10">
+                                    <TextBlock x:Name="TilesResultText" Text="Enter values and click Calculate"
+                                               FontSize="14" Foreground="#6A1B9A" TextWrapping="Wrap"/>
+                                </Border>
+                            </Grid>
+                        </GroupBox>
+                        <TextBlock Text="Formula: Tiles = ceil( (L × W) / TileArea × (1 + Waste%) )"
+                                   FontSize="11" Foreground="#9E9E9E" Margin="5,5,0,0" FontStyle="Italic"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+        </TabControl>
+    </DockPanel>
+</Window>

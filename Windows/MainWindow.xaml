@@ -1,0 +1,229 @@
+﻿<Window x:Class="ConstructionMaterialManager.Windows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Construction Material Manager" Height="700" Width="1000"
+        MinHeight="600" MinWidth="800"
+        Background="{StaticResource LightBgBrush}"
+        Closing="Window_Closing">
+
+    <Window.Resources>
+        <!-- Category color converter done via DataTriggers on row style -->
+        <Style x:Key="CatalogRow" TargetType="DataGridRow">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Category}" Value="Concrete">
+                    <Setter Property="Background" Value="#FFF3E0"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Category}" Value="Steel">
+                    <Setter Property="Background" Value="#ECEFF1"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Category}" Value="Paint">
+                    <Setter Property="Background" Value="#F1F8E9"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Category}" Value="Tiles">
+                    <Setter Property="Background" Value="#F3E5F5"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Category}" Value="General">
+                    <Setter Property="Background" Value="#FBE9E7"/>
+                </DataTrigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#BBDEFB"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+
+        <!-- ===== MENU BAR ===== -->
+        <Menu DockPanel.Dock="Top" Background="{StaticResource PrimaryBrush}" Foreground="White" FontSize="13">
+            <Menu.ItemContainerStyle>
+                <Style TargetType="MenuItem">
+                    <Setter Property="Foreground" Value="AntiqueWhite"/>
+                    <Setter Property="Padding" Value="10,5"/>
+                </Style>
+            </Menu.ItemContainerStyle>
+            <MenuItem Header="_File">              remember to chabge the backgroundcolor of the nestedItems
+                <MenuItem Header="_Save" Click="Save_Click" InputGestureText="Ctrl+S"/>
+                <MenuItem Header="_Load" Click="Load_Click"/>
+                <Separator/>
+                <MenuItem Header="_Exit" Click="Exit_Click"/>
+            </MenuItem>
+            <MenuItem Header="_Help">
+                <MenuItem Header="_About" Click="About_Click"/>
+            </MenuItem>
+        </Menu>
+
+        <!-- ===== STATUS BAR ===== -->
+        <StatusBar DockPanel.Dock="Bottom" Background="{StaticResource PrimaryBrush}" Height="28">
+            <StatusBarItem>
+                <TextBlock x:Name="StatusText" Text="Ready" Foreground="White" FontSize="12"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="MaterialCountStatus" Text="Materials: 0" Foreground="#B0BEC5" FontSize="12"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock Text="v1.0" Foreground="#B0BEC5" FontSize="12"/>
+            </StatusBarItem>
+        </StatusBar>
+
+        <!-- ===== MAIN CONTENT ===== -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="20,15,20,15">
+
+                <!-- TITLE ROW -->
+                <TextBlock Text="🏗 Construction Material Manager" FontSize="22" FontWeight="Bold"
+                           Foreground="{StaticResource PrimaryBrush}" Margin="0,0,0,15"/>
+
+                <!-- ===== SUMMARY CARDS ===== -->
+                <Grid Margin="0,0,0,15">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Catalog Card -->
+                    <Border Grid.Column="0" Background="White" CornerRadius="8" Margin="0,0,8,0"
+                            BorderBrush="#E0E0E0" BorderThickness="1">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.1"/>
+                        </Border.Effect>
+                        <StackPanel Margin="20,15">
+                            <TextBlock Text="CATALOG" FontSize="11" FontWeight="Bold" Foreground="#9E9E9E"/>
+                            <TextBlock x:Name="CatalogCountCard" Text="0" FontSize="36" FontWeight="Bold"
+                                       Foreground="{StaticResource AccentBrush}" Margin="0,4,0,0"/>
+                            <TextBlock Text="Materials" FontSize="13" Foreground="#757575"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Orders Card -->
+                    <Border Grid.Column="1" Background="White" CornerRadius="8" Margin="4,0"
+                            BorderBrush="#E0E0E0" BorderThickness="1">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.1"/>
+                        </Border.Effect>
+                        <StackPanel Margin="20,15">
+                            <TextBlock Text="ORDERS" FontSize="11" FontWeight="Bold" Foreground="#9E9E9E"/>
+                            <TextBlock x:Name="OrdersCountCard" Text="0" FontSize="36" FontWeight="Bold"
+                                       Foreground="{StaticResource PrimaryBrush}" Margin="0,4,0,0"/>
+                            <TextBlock x:Name="PendingCountCard" Text="Pending: 0" FontSize="13" Foreground="#757575"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Total Spent Card -->
+                    <Border Grid.Column="2" Background="White" CornerRadius="8" Margin="8,0,0,0"
+                            BorderBrush="#E0E0E0" BorderThickness="1">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.1"/>
+                        </Border.Effect>
+                        <StackPanel Margin="20,15">
+                            <TextBlock Text="TOTAL SPENT" FontSize="11" FontWeight="Bold" Foreground="#9E9E9E"/>
+                            <TextBlock x:Name="TotalSpentCard" Text="EGP 0" FontSize="28" FontWeight="Bold"
+                                       Foreground="{StaticResource SuccessBrush}" Margin="0,4,0,0"/>
+                            <TextBlock Text="This Month" FontSize="13" Foreground="#757575"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ===== ADD MATERIAL SECTION ===== -->
+                <GroupBox Header="Add New Material" Style="{StaticResource CardGroupBox}" Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Label Grid.Column="0" Content="Material Name" Style="{StaticResource FormLabel}"/>
+                        <Label Grid.Column="1" Content="Category" Style="{StaticResource FormLabel}"/>
+                        <Label Grid.Column="2" Content="Unit" Style="{StaticResource FormLabel}"/>
+                        <Label Grid.Column="3" Content="Price/Unit (EGP)" Style="{StaticResource FormLabel}"/>
+
+                        <TextBox x:Name="NameInput" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
+                                 Style="{StaticResource InputTextBox}"
+                                 TextChanged="NameInput_TextChanged"
+                                 ToolTip="Enter unique material name"/>
+
+                        <ComboBox x:Name="CategoryInput" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                                  Style="{StaticResource InputComboBox}"
+                                  SelectionChanged="AddInput_Changed">
+                            <ComboBoxItem Content="Concrete"/>
+                            <ComboBoxItem Content="Steel"/>
+                            <ComboBoxItem Content="Paint"/>
+                            <ComboBoxItem Content="Tiles"/>
+                            <ComboBoxItem Content="General"/>
+                        </ComboBox>
+
+                        <ComboBox x:Name="UnitInput" Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
+                                  Style="{StaticResource InputComboBox}"
+                                  SelectionChanged="AddInput_Changed">
+                            <ComboBoxItem Content="Ton"/>
+                            <ComboBoxItem Content="kg"/>
+                            <ComboBoxItem Content="m³"/>
+                            <ComboBoxItem Content="m²"/>
+                            <ComboBoxItem Content="Liter"/>
+                            <ComboBoxItem Content="Piece"/>
+                        </ComboBox>
+
+                        <TextBox x:Name="PriceInput" Grid.Row="1" Grid.Column="3" Margin="0,0,8,0"
+                                 Style="{StaticResource InputTextBox}"
+                                 TextChanged="PriceInput_TextChanged"
+                                 ToolTip="Enter positive price in EGP"/>
+
+                        <Button x:Name="AddMaterialBtn" Grid.Row="1" Grid.Column="4"
+                                Content="+ Add Material" Click="AddMaterial_Click"
+                                Style="{StaticResource PrimaryButton}"
+                                IsEnabled="False"/>
+                    </Grid>
+                </GroupBox>
+
+                <!-- ===== MATERIAL CATALOG DATAGRID ===== -->
+                <GroupBox Header="Material Catalog" Style="{StaticResource CardGroupBox}" Margin="0,0,0,10">
+                    <DataGrid x:Name="MaterialsDataGrid"
+                              Style="{StaticResource StyledDataGrid}"
+                              RowStyle="{StaticResource CatalogRow}"
+                              MaxHeight="250">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" MinWidth="120"/>
+                            <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="100"/>
+                            <DataGridTextColumn Header="Unit" Binding="{Binding Unit}" Width="70"/>
+                            <DataGridTextColumn Header="Price/Unit (EGP)" Binding="{Binding UnitPrice, StringFormat=N2}" Width="130"/>
+                            <DataGridTemplateColumn Header="Delete" Width="70">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="✕" Click="DeleteMaterial_Click"
+                                                Tag="{Binding}"
+                                                Background="{StaticResource DangerBrush}"
+                                                Foreground="White" BorderThickness="0"
+                                                Width="30" Height="24" FontWeight="Bold"
+                                                Cursor="Hand"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </GroupBox>
+
+                <!-- ===== NAVIGATION BUTTONS ===== -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                    <Button Content="🧮 Open Calculator" Click="OpenCalculator_Click"
+                            Style="{StaticResource PrimaryButton}"
+                            Width="180" Height="42" Margin="0,0,15,0" FontSize="14"/>
+                    <Button Content="📋 Open Orders" Click="OpenOrders_Click"
+                            Style="{StaticResource SuccessButton}"
+                            Width="180" Height="42" FontSize="14"/>
+                </StackPanel>
+
+            </StackPanel>
+        </ScrollViewer>
+
+    </DockPanel>
+</Window>
