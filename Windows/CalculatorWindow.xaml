@@ -6,6 +6,43 @@
         Background="{StaticResource LightBgBrush}"
         WindowStartupLocation="CenterOwner">
 
+    <Window.Resources>
+        <Style x:Key="OrderQuantityStyle" TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+            <Setter Property="Background" Value="White"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOrderQuantityReadOnly}" Value="True">
+                    <Setter Property="Background" Value="#F5F5F5"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OrderNoticeBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="#E3F2FD"/>
+            <Setter Property="BorderBrush" Value="#90CAF9"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Margin" Value="0,8,0,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOrderNoticeWarning}" Value="True">
+                    <Setter Property="Background" Value="#FFF8E1"/>
+                    <Setter Property="BorderBrush" Value="#FFB74D"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OrderNoticeTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#1565C0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsOrderNoticeWarning}" Value="True">
+                    <Setter Property="Foreground" Value="#E65100"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
     <DockPanel>
 
         <!-- HEADER -->
@@ -35,40 +72,41 @@
                 <Label Content="Unit Price (EGP)" Style="{StaticResource FormLabel}" Grid.Column="2"/>
                 <Label Content="Total (EGP)" Style="{StaticResource FormLabel}" Grid.Column="3"/>
 
-                <ComboBox x:Name="MaterialComboBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
+                <ComboBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
                           Style="{StaticResource InputComboBox}"
-                          DisplayMemberPath="Name"
-                          SelectionChanged="MaterialComboBox_SelectionChanged"/>
+                          ItemsSource="{Binding CategoryMaterials}"
+                          SelectedItem="{Binding SelectedMaterial}"
+                          DisplayMemberPath="Name"/>
 
-                <TextBox x:Name="OrderQuantityBox" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                <TextBox Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                         Style="{StaticResource OrderQuantityStyle}"
+                         IsReadOnly="{Binding IsOrderQuantityReadOnly}"
+                         Text="{Binding OrderQuantityText, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="{Binding OrderQuantityToolTip}"/>
+
+                <TextBox Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
                          Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"
-                         TextChanged="OrderQuantityBox_TextChanged"/>
+                         Text="{Binding OrderPriceText, Mode=OneWay}"/>
 
-                <TextBox x:Name="OrderPriceBox" Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
-                         Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"/>
-
-                <TextBox x:Name="OrderTotalBox" Grid.Row="1" Grid.Column="3" Margin="0,0,8,0"
+                <TextBox Grid.Row="1" Grid.Column="3" Margin="0,0,8,0"
                          Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"
-                         FontWeight="Bold"/>
+                         FontWeight="Bold" Text="{Binding OrderTotalText, Mode=OneWay}"/>
 
-                <Button x:Name="CreateOrderBtn" Grid.Row="1" Grid.Column="4"
-                        Content="Create Order" Click="CreateOrder_Click"
-                        Style="{StaticResource SuccessButton}"
-                        IsEnabled="False"/>
+                <Button Grid.Row="1" Grid.Column="4"
+                        Content="Create Order" Command="{Binding CreateOrderCommand}"
+                        Style="{StaticResource SuccessButton}"/>
 
                 <!-- Unit conversion / mismatch notice -->
-                <Border x:Name="OrderUnitNoticeBorder" Grid.Row="2" Grid.ColumnSpan="5"
-                        Visibility="Collapsed" CornerRadius="4" Padding="8,6" Margin="0,8,0,0"
-                        BorderThickness="1" Background="#E3F2FD" BorderBrush="#90CAF9">
-                    <TextBlock x:Name="OrderUnitNoticeText" TextWrapping="Wrap" FontSize="12"
-                               Foreground="#1565C0"/>
+                <Border Grid.Row="2" Grid.ColumnSpan="5"
+                        Visibility="{Binding HasOrderNotice, Converter={StaticResource BoolToVis}}"
+                        Style="{StaticResource OrderNoticeBorderStyle}">
+                    <TextBlock Text="{Binding OrderNoticeText}" Style="{StaticResource OrderNoticeTextStyle}"/>
                 </Border>
             </Grid>
         </GroupBox>
 
         <!-- CALCULATOR TABS -->
-        <TabControl x:Name="CalculatorTabs" Margin="10,10,10,0"
-                    SelectionChanged="TabControl_SelectionChanged">
+        <TabControl Margin="10,10,10,0" SelectedIndex="{Binding SelectedTabIndex}">
 
             <!-- ===== TAB 1: CONCRETE ===== -->
             <TabItem Header="🏗 Concrete">
@@ -94,53 +132,86 @@
                                 <Label Content="Element Type" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="0"/>
                                 <Label Content="Length (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="1"/>
 
-                                <ComboBox x:Name="ConcreteElementType" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
-                                          Style="{StaticResource InputComboBox}">
-                                    <ComboBoxItem Content="Foundation"/>
-                                    <ComboBoxItem Content="Column"/>
-                                    <ComboBoxItem Content="Beam"/>
-                                    <ComboBoxItem Content="Slab"/>
-                                    <ComboBoxItem Content="Footing"/>
-                                </ComboBox>
+                                <ComboBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                          Style="{StaticResource InputComboBox}"
+                                          ItemsSource="{Binding ConcreteElementTypes}"
+                                          SelectedItem="{Binding SelectedConcreteElementType}"/>
 
-                                <TextBox x:Name="ConcreteLengthBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
-                                         Style="{StaticResource InputTextBox}"
-                                         TextChanged="ConcreteInput_Changed" ToolTip="Positive decimal (e.g. 4.5)"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="{Binding ConcreteLengthText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive number (e.g. 4.5)">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsConcreteLengthInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
                                 <Label Content="Width (m)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
                                 <Label Content="Depth / Height (m)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="1"/>
 
-                                <TextBox x:Name="ConcreteWidthBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
-                                         Style="{StaticResource InputTextBox}"
-                                         TextChanged="ConcreteInput_Changed"/>
+                                <TextBox Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                         Text="{Binding ConcreteWidthText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive number (e.g. 0.4)">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsConcreteWidthInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
-                                <TextBox x:Name="ConcreteDepthBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,10"
-                                         Style="{StaticResource InputTextBox}"
-                                         TextChanged="ConcreteInput_Changed"/>
+                                <TextBox Grid.Row="3" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="{Binding ConcreteDepthText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive number (e.g. 3.0)">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsConcreteDepthInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
                                 <Label Content="Quantity (count)" Style="{StaticResource FormLabel}" Grid.Row="4" Grid.Column="0"/>
 
-                                <TextBox x:Name="ConcreteCountBox" Grid.Row="5" Grid.Column="0" Margin="0,0,8,10"
-                                         Style="{StaticResource InputTextBox}"
-                                         TextChanged="ConcreteInput_Changed" ToolTip="Positive whole number"/>
+                                <TextBox Grid.Row="5" Grid.Column="0" Margin="0,0,8,10"
+                                         Text="{Binding ConcreteCountText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive whole number">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsConcreteCountInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
-                                <Button x:Name="ConcreteCalcBtn" Grid.Row="6" Grid.ColumnSpan="2"
-                                        Content="Calculate Volume" Click="ConcreteCalc_Click"
+                                <Button Grid.Row="6" Grid.ColumnSpan="2"
+                                        Content="Calculate Volume" Command="{Binding CalculateConcreteCommand}"
                                         Style="{StaticResource PrimaryButton}"
-                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"
-                                        IsEnabled="False"/>
+                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"/>
 
                                 <!-- Results -->
                                 <Border Grid.Row="7" Grid.ColumnSpan="2" Background="#E3F2FD" CornerRadius="6" Padding="12,10">
-                                    <StackPanel>
-                                        <TextBlock x:Name="ConcreteResultText" Text="Enter values and click Calculate"
-                                                   FontSize="14" Foreground="#1565C0" TextWrapping="Wrap"/>
-                                    </StackPanel>
+                                    <TextBlock Text="{Binding ConcreteResultText}"
+                                               FontSize="14" Foreground="#1565C0" TextWrapping="Wrap"/>
                                 </Border>
                             </Grid>
                         </GroupBox>
 
-                        <TextBlock Text="Formula: Volume = L × W × D × Count  |  +10% waste factor" 
+                        <TextBlock Text="Formula: Volume = L × W × D × Count  |  +10% waste factor"
                                    FontSize="11" Foreground="#9E9E9E" Margin="5,5,0,0" FontStyle="Italic"/>
                     </StackPanel>
                 </ScrollViewer>
@@ -169,36 +240,48 @@
                                 <Label Content="Bar Diameter" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="0"/>
                                 <Label Content="Bar Length (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="1"/>
 
-                                <ComboBox x:Name="SteelDiameterBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                <ComboBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
                                           Style="{StaticResource InputComboBox}"
-                                          SelectionChanged="SteelInput_Changed">
-                                    <ComboBoxItem Content="8"/>
-                                    <ComboBoxItem Content="10"/>
-                                    <ComboBoxItem Content="12" IsSelected="True"/>
-                                    <ComboBoxItem Content="16"/>
-                                    <ComboBoxItem Content="20"/>
-                                    <ComboBoxItem Content="25"/>
-                                    <ComboBoxItem Content="32"/>
-                                </ComboBox>
+                                          ItemsSource="{Binding SteelDiameters}"
+                                          SelectedItem="{Binding SelectedSteelDiameter}"/>
 
-                                <TextBox x:Name="SteelLengthBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
-                                         Text="12" Style="{StaticResource InputTextBox}"
-                                         TextChanged="SteelInput_Changed"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="{Binding SteelLengthText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive number (e.g. 12)">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSteelLengthInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
                                 <Label Content="Number of Bars" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
 
-                                <TextBox x:Name="SteelCountBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
-                                         Style="{StaticResource InputTextBox}"
-                                         TextChanged="SteelInput_Changed" ToolTip="Positive whole number"/>
+                                <TextBox Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                         Text="{Binding SteelCountText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive whole number">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSteelCountInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
-                                <Button x:Name="SteelCalcBtn" Grid.Row="4" Grid.ColumnSpan="2"
-                                        Content="Calculate Weight" Click="SteelCalc_Click"
+                                <Button Grid.Row="4" Grid.ColumnSpan="2"
+                                        Content="Calculate Weight" Command="{Binding CalculateSteelCommand}"
                                         Style="{StaticResource PrimaryButton}"
-                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"
-                                        IsEnabled="False"/>
+                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"/>
 
                                 <Border Grid.Row="5" Grid.ColumnSpan="2" Background="#ECEFF1" CornerRadius="6" Padding="12,10">
-                                    <TextBlock x:Name="SteelResultText" Text="Enter values and click Calculate"
+                                    <TextBlock Text="{Binding SteelResultText}"
                                                FontSize="14" Foreground="#37474F" TextWrapping="Wrap"/>
                                 </Border>
                             </Grid>
@@ -231,46 +314,61 @@
                                     <Label Content="Surface Type" Style="{StaticResource FormLabel}" Grid.Column="0"/>
                                     <Label Content="Number of Coats" Style="{StaticResource FormLabel}" Grid.Column="1"/>
 
-                                    <ComboBox x:Name="PaintSurfaceType" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
-                                              Style="{StaticResource InputComboBox}">
-                                        <ComboBoxItem Content="Interior Wall"/>
-                                        <ComboBoxItem Content="Exterior Wall"/>
-                                        <ComboBoxItem Content="Ceiling"/>
-                                    </ComboBox>
-
-                                    <ComboBox x:Name="PaintCoatsBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                    <ComboBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
                                               Style="{StaticResource InputComboBox}"
-                                              SelectionChanged="PaintInput_Changed">
-                                        <ComboBoxItem Content="1"/>
-                                        <ComboBoxItem Content="2" IsSelected="True"/>
-                                        <ComboBoxItem Content="3"/>
-                                    </ComboBox>
+                                              ItemsSource="{Binding PaintSurfaceTypes}"
+                                              SelectedItem="{Binding SelectedPaintSurfaceType}"/>
+
+                                    <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                              Style="{StaticResource InputComboBox}"
+                                              ItemsSource="{Binding PaintCoatsOptions}"
+                                              SelectedItem="{Binding SelectedPaintCoats}"/>
 
                                     <Label Content="Coverage Rate (m²/liter)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
-                                    <TextBox x:Name="PaintCoverageBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
-                                             Text="12" Style="{StaticResource InputTextBox}"
-                                             TextChanged="PaintInput_Changed" ToolTip="Default: 12 m²/liter"/>
+                                    <TextBox Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                             Text="{Binding PaintCoverageText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Enter a positive coverage rate (e.g. 12)">
+                                        <TextBox.Style>
+                                            <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPaintCoverageInvalid}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="Red"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBox.Style>
+                                    </TextBox>
                                 </Grid>
 
                                 <!-- Input mode switch -->
                                 <StackPanel Orientation="Horizontal" Margin="0,5,0,10">
-                                    <RadioButton x:Name="PaintDirectArea" Content="Direct Area (m²)"
-                                                 IsChecked="True" Checked="PaintMode_Changed"
+                                    <RadioButton Content="Direct Area (m²)"
+                                                 IsChecked="{Binding IsPaintDirectAreaMode}"
                                                  FontSize="13" Margin="0,0,20,0"/>
-                                    <RadioButton x:Name="PaintLxH" Content="Length × Height"
-                                                 Checked="PaintMode_Changed" FontSize="13"/>
+                                    <RadioButton Content="Length × Height"
+                                                 IsChecked="{Binding IsPaintLxHMode}" FontSize="13"/>
                                 </StackPanel>
 
                                 <!-- Direct area input -->
-                                <StackPanel x:Name="DirectAreaPanel">
+                                <StackPanel Visibility="{Binding IsPaintDirectAreaMode, Converter={StaticResource BoolToVis}}">
                                     <Label Content="Surface Area (m²)" Style="{StaticResource FormLabel}"/>
-                                    <TextBox x:Name="PaintAreaBox" Margin="0,0,0,10"
-                                             Style="{StaticResource InputTextBox}"
-                                             TextChanged="PaintInput_Changed"/>
+                                    <TextBox Margin="0,0,0,10"
+                                             Text="{Binding PaintAreaText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Enter a positive area in m²">
+                                        <TextBox.Style>
+                                            <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPaintAreaInvalid}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="Red"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBox.Style>
+                                    </TextBox>
                                 </StackPanel>
 
                                 <!-- L x H input -->
-                                <Grid x:Name="LxHPanel" Visibility="Collapsed">
+                                <Grid Visibility="{Binding IsPaintLxHMode, Converter={StaticResource BoolToVis}}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
@@ -281,19 +379,41 @@
                                     </Grid.RowDefinitions>
                                     <Label Content="Length (m)" Style="{StaticResource FormLabel}" Grid.Column="0"/>
                                     <Label Content="Height (m)" Style="{StaticResource FormLabel}" Grid.Column="1"/>
-                                    <TextBox x:Name="PaintLengthBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
-                                             Style="{StaticResource InputTextBox}" TextChanged="PaintInput_Changed"/>
-                                    <TextBox x:Name="PaintHeightBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
-                                             Style="{StaticResource InputTextBox}" TextChanged="PaintInput_Changed"/>
+                                    <TextBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                             Text="{Binding PaintLengthText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Enter a positive length (e.g. 5)">
+                                        <TextBox.Style>
+                                            <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPaintLengthInvalid}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="Red"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBox.Style>
+                                    </TextBox>
+                                    <TextBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                             Text="{Binding PaintHeightText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="Enter a positive height (e.g. 3)">
+                                        <TextBox.Style>
+                                            <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPaintHeightInvalid}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="Red"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBox.Style>
+                                    </TextBox>
                                 </Grid>
 
-                                <Button x:Name="PaintCalcBtn" Content="Calculate Paint Needed"
-                                        Click="PaintCalc_Click" Style="{StaticResource PrimaryButton}"
-                                        HorizontalAlignment="Left" Width="200" Margin="0,5,0,10"
-                                        IsEnabled="False"/>
+                                <Button Content="Calculate Paint Needed"
+                                        Command="{Binding CalculatePaintCommand}"
+                                        Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Left" Width="200" Margin="0,5,0,10"/>
 
                                 <Border Background="#F1F8E9" CornerRadius="6" Padding="12,10">
-                                    <TextBlock x:Name="PaintResultText" Text="Enter values and click Calculate"
+                                    <TextBlock Text="{Binding PaintResultText}"
                                                FontSize="14" Foreground="#33691E" TextWrapping="Wrap"/>
                                 </Border>
                             </StackPanel>
@@ -328,36 +448,63 @@
                                 <Label Content="Room Length (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="0"/>
                                 <Label Content="Room Width (m)" Style="{StaticResource FormLabel}" Grid.Row="0" Grid.Column="1"/>
 
-                                <TextBox x:Name="TilesLengthBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
-                                         Style="{StaticResource InputTextBox}" TextChanged="TilesInput_Changed"/>
-                                <TextBox x:Name="TilesWidthBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
-                                         Style="{StaticResource InputTextBox}" TextChanged="TilesInput_Changed"/>
+                                <TextBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,10"
+                                         Text="{Binding TilesLengthText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive number (e.g. 5.0)">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsTilesLengthInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
+                                <TextBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="{Binding TilesWidthText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Enter a positive number (e.g. 4.0)">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsTilesWidthInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
                                 <Label Content="Tile Size" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="0"/>
                                 <Label Content="Waste (%)" Style="{StaticResource FormLabel}" Grid.Row="2" Grid.Column="1"/>
 
-                                <ComboBox x:Name="TileSizeBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
+                                <ComboBox Grid.Row="3" Grid.Column="0" Margin="0,0,8,10"
                                           Style="{StaticResource InputComboBox}"
-                                          SelectionChanged="TilesInput_Changed">
-                                    <ComboBoxItem Content="20×20" Tag="0.20"/>
-                                    <ComboBoxItem Content="30×30" Tag="0.30"/>
-                                    <ComboBoxItem Content="40×40" Tag="0.40" IsSelected="True"/>
-                                    <ComboBoxItem Content="60×60" Tag="0.60"/>
-                                    <ComboBoxItem Content="80×80" Tag="0.80"/>
-                                </ComboBox>
+                                          ItemsSource="{Binding TileSizes}"
+                                          SelectedItem="{Binding SelectedTileSize}"
+                                          DisplayMemberPath="Label"/>
 
-                                <TextBox x:Name="TilesWasteBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,10"
-                                         Text="10" Style="{StaticResource InputTextBox}"
-                                         TextChanged="TilesInput_Changed" ToolTip="Range: 5–20%"/>
+                                <TextBox Grid.Row="3" Grid.Column="1" Margin="0,0,0,10"
+                                         Text="{Binding TilesWasteText, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Waste must be between 5% and 20%">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsTilesWasteInvalid}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="Red"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
 
-                                <Button x:Name="TilesCalcBtn" Grid.Row="4" Grid.ColumnSpan="2"
-                                        Content="Calculate Tiles" Click="TilesCalc_Click"
+                                <Button Grid.Row="4" Grid.ColumnSpan="2"
+                                        Content="Calculate Tiles" Command="{Binding CalculateTilesCommand}"
                                         Style="{StaticResource PrimaryButton}"
-                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"
-                                        IsEnabled="False"/>
+                                        HorizontalAlignment="Left" Width="160" Margin="0,5,0,10"/>
 
                                 <Border Grid.Row="5" Grid.ColumnSpan="2" Background="#F3E5F5" CornerRadius="6" Padding="12,10">
-                                    <TextBlock x:Name="TilesResultText" Text="Enter values and click Calculate"
+                                    <TextBlock Text="{Binding TilesResultText}"
                                                FontSize="14" Foreground="#6A1B9A" TextWrapping="Wrap"/>
                                 </Border>
                             </Grid>

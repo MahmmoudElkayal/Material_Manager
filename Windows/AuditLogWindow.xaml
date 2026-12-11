@@ -10,10 +10,32 @@
         <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
             <Setter Property="Background" Value="#E0E0E0"/>
             <Setter Property="Foreground" Value="#424242"/>
+        </Style>
+
+        <Style x:Key="IntegrityBannerStyle" TargetType="Border">
+            <Setter Property="Background" Value="#FFEBEE"/>
+            <Setter Property="BorderBrush" Value="#E57373"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="Margin" Value="12,12,12,0"/>
             <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#BDBDBD"/>
-                </Trigger>
+                <DataTrigger Binding="{Binding IsIntegrityValid}" Value="True">
+                    <Setter Property="Background" Value="#E8F5E9"/>
+                    <Setter Property="BorderBrush" Value="#81C784"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="IntegrityTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#B71C1C"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsIntegrityValid}" Value="True">
+                    <Setter Property="Foreground" Value="#1B5E20"/>
+                </DataTrigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
@@ -24,17 +46,14 @@
         <Border DockPanel.Dock="Top" Background="{StaticResource PrimaryBrush}" Padding="20,12">
             <StackPanel>
                 <TextBlock Text="🛡 Audit Log" FontSize="18" FontWeight="Bold" Foreground="White"/>
-                <TextBlock Text="Hash-chained security events, newest first."
+                <TextBlock Text="HMAC-SHA256 hash-chained security events, newest first."
                            FontSize="12" Foreground="#CFD8DC" Margin="0,3,0,0"/>
             </StackPanel>
         </Border>
 
         <!-- INTEGRITY BANNER -->
-        <Border x:Name="IntegrityBanner" DockPanel.Dock="Top"
-                Background="#E8F5E9" BorderBrush="#81C784" BorderThickness="1"
-                CornerRadius="4" Padding="12,10" Margin="12,12,12,0">
-            <TextBlock x:Name="IntegrityText" Text="Verifying audit log integrity…"
-                       Foreground="#1B5E20" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <Border DockPanel.Dock="Top" Style="{StaticResource IntegrityBannerStyle}">
+            <TextBlock Text="{Binding IntegrityBannerText}" Style="{StaticResource IntegrityTextStyle}"/>
         </Border>
 
         <!-- BOTTOM BAR -->
@@ -42,20 +61,22 @@
                 BorderThickness="0,1,0,0" Padding="12,10">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="RefreshButton" Content="Refresh / Re-Verify"
-                            Click="Refresh_Click" Style="{StaticResource PrimaryButton}"
+                    <Button Content="Refresh / Re-Verify"
+                            Command="{Binding RefreshCommand}" Style="{StaticResource PrimaryButton}"
                             Margin="0,0,8,0"/>
-                    <Button x:Name="CloseButton" Content="Close" IsCancel="True"
+                    <Button Content="Close" IsCancel="True"
                             Click="Close_Click" Style="{StaticResource NeutralButton}" MinWidth="90"/>
                 </StackPanel>
 
-                <TextBlock x:Name="EntryCountText" Text="0 entry(ies)"
+                <TextBlock Text="{Binding EntryCountText}"
                            VerticalAlignment="Center" Foreground="#616161" FontSize="12"/>
             </DockPanel>
         </Border>
 
         <!-- AUDIT ENTRIES -->
-        <DataGrid x:Name="AuditEntriesGrid" Style="{StaticResource StyledDataGrid}" Margin="12">
+        <DataGrid Style="{StaticResource StyledDataGrid}"
+                  ItemsSource="{Binding Entries}"
+                  Margin="12">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="60"/>
                 <DataGridTextColumn Header="UTC Time"

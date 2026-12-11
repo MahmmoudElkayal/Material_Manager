@@ -4,12 +4,13 @@ using ConstructionMaterialManager.Security;
 using ConstructionMaterialManager.Services.Export;
 using ConstructionMaterialManager.Services.Storage;
 using ConstructionMaterialManager.Services.Wpf;
+using ConstructionMaterialManager.ViewModels;
 using ConstructionMaterialManager.Windows;
 
 namespace ConstructionMaterialManager.Services
 {
     /// <summary>
-    /// Single Composition Root wiring all segregated services, strategies, and WPF adapters (DIP).
+    /// Single Composition Root wiring all segregated services, strategies, ViewModels, and WPF Views.
     /// </summary>
     public sealed class AppCompositionRoot
     {
@@ -46,6 +47,7 @@ namespace ConstructionMaterialManager.Services
             });
 
             FileDialogService = new WpfFileDialogService();
+            LifecycleService = new WpfApplicationLifecycleService();
             DialogService = new WpfDialogService(
                 AuthenticationService,
                 UserAdministrationService,
@@ -75,11 +77,12 @@ namespace ConstructionMaterialManager.Services
         public IProjectStorageCoordinator StorageCoordinator { get; }
         public IOrderExportCoordinator ExportCoordinator { get; }
         public IFileDialogService FileDialogService { get; }
+        public IApplicationLifecycleService LifecycleService { get; }
         public IDialogService DialogService { get; }
 
         public MainWindow CreateMainWindow()
         {
-            return new MainWindow(
+            var mainViewModel = new MainViewModel(
                 SessionContext,
                 AuthenticationService,
                 AuditWriter,
@@ -87,7 +90,11 @@ namespace ConstructionMaterialManager.Services
                 ValidationService,
                 StorageCoordinator,
                 DialogService,
-                FileDialogService);
+                FileDialogService,
+                LifecycleService,
+                TimeProvider.System);
+
+            return new MainWindow(mainViewModel);
         }
     }
 }

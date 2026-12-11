@@ -43,42 +43,40 @@
                     <Border Background="#E3F2FD" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Orders: " FontWeight="Bold" FontSize="13"/>
-                            <TextBlock x:Name="StatOrderCount" Text="0" FontSize="13" Foreground="{StaticResource AccentBrush}"/>
+                            <TextBlock Text="{Binding OrderCount}" FontSize="13" Foreground="{StaticResource AccentBrush}"/>
                         </StackPanel>
                     </Border>
                     <Border Background="#F3E5F5" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Total: EGP " FontWeight="Bold" FontSize="13"/>
-                            <TextBlock x:Name="StatTotal" Text="0" FontSize="13" Foreground="{StaticResource TilesBrush}"/>
+                            <TextBlock Text="{Binding TotalDisplay}" FontSize="13" Foreground="{StaticResource TilesBrush}"/>
                         </StackPanel>
                     </Border>
                     <Border Background="#FFF3E0" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Pending: " FontWeight="Bold" FontSize="13"/>
-                            <TextBlock x:Name="StatPending" Text="0" FontSize="13" Foreground="#E65100"/>
+                            <TextBlock Text="{Binding PendingCount}" FontSize="13" Foreground="#E65100"/>
                         </StackPanel>
                     </Border>
                     <Border Background="#E8F5E9" CornerRadius="4" Padding="10,5">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="Delivered: " FontWeight="Bold" FontSize="13"/>
-                            <TextBlock x:Name="StatDelivered" Text="0" FontSize="13" Foreground="{StaticResource SuccessBrush}"/>
+                            <TextBlock Text="{Binding DeliveredCount}" FontSize="13" Foreground="{StaticResource SuccessBrush}"/>
                         </StackPanel>
                     </Border>
                 </WrapPanel>
 
                 <!-- Action Buttons -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button x:Name="MarkDeliveredBtn" Content="✔ Mark Delivered"
-                            Click="MarkDelivered_Click"
-                            Style="{StaticResource SuccessButton}" Margin="0,0,8,0"
-                            IsEnabled="False"/>
-                    <Button x:Name="DeleteOrderBtn" Content="✕ Delete"
-                            Click="Delete_Click"
+                    <Button Content="✔ Mark Delivered"
+                            Command="{Binding MarkDeliveredCommand}"
+                            Style="{StaticResource SuccessButton}" Margin="0,0,8,0"/>
+                    <Button Content="✕ Delete"
+                            Command="{Binding DeleteOrderCommand}"
                             Style="{StaticResource DangerButton}" Margin="0,0,8,0"
-                            IsEnabled="False"
-                            ToolTip="Administrator privileges are required to delete orders"/>
+                            ToolTip="{Binding DeleteToolTip}"/>
                     <Button Content="📄 Export Summary"
-                            Click="ExportSummary_Click"
+                            Command="{Binding ExportSummaryCommand}"
                             Style="{StaticResource PrimaryButton}"/>
                 </StackPanel>
             </Grid>
@@ -106,46 +104,37 @@
                 <Label Content="From Date" Style="{StaticResource FormLabel}" Grid.Column="3"/>
                 <Label Content="To Date" Style="{StaticResource FormLabel}" Grid.Column="4"/>
 
-                <TextBox x:Name="SearchBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
+                <TextBox Grid.Row="1" Grid.Column="0" Margin="0,0,8,0"
                          Style="{StaticResource InputTextBox}"
-                         TextChanged="SearchTextBox_TextChanged"/>
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
 
-                <ComboBox x:Name="CategoryFilter" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
+                <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
                           Style="{StaticResource InputComboBox}"
-                          SelectionChanged="Filter_SelectionChanged">
-                    <ComboBoxItem Content="All" IsSelected="True"/>
-                    <ComboBoxItem Content="Concrete"/>
-                    <ComboBoxItem Content="Steel"/>
-                    <ComboBoxItem Content="Paint"/>
-                    <ComboBoxItem Content="Tiles"/>
-                    <ComboBoxItem Content="General"/>
-                </ComboBox>
+                          ItemsSource="{Binding CategoryOptions}"
+                          SelectedItem="{Binding SelectedCategory}"/>
 
-                <ComboBox x:Name="StatusFilter" Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
+                <ComboBox Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
                           Style="{StaticResource InputComboBox}"
-                          SelectionChanged="Filter_SelectionChanged">
-                    <ComboBoxItem Content="All" IsSelected="True"/>
-                    <ComboBoxItem Content="Pending"/>
-                    <ComboBoxItem Content="Delivered"/>
-                </ComboBox>
+                          ItemsSource="{Binding StatusOptions}"
+                          SelectedItem="{Binding SelectedStatus}"/>
 
-                <DatePicker x:Name="FromDatePicker" Grid.Row="1" Grid.Column="3" Margin="0,0,8,0"
-                            SelectedDateChanged="DateFilter_Changed" Width="130"/>
+                <DatePicker Grid.Row="1" Grid.Column="3" Margin="0,0,8,0" Width="130"
+                            SelectedDate="{Binding FromDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
 
-                <DatePicker x:Name="ToDatePicker" Grid.Row="1" Grid.Column="4" Margin="0,0,8,0"
-                            SelectedDateChanged="DateFilter_Changed" Width="130"/>
+                <DatePicker Grid.Row="1" Grid.Column="4" Margin="0,0,8,0" Width="130"
+                            SelectedDate="{Binding ToDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
 
                 <Button Content="Clear Filters" Grid.Row="1" Grid.Column="5"
-                        Click="ClearFilters_Click" Style="{StaticResource PrimaryButton}"/>
+                        Command="{Binding ClearFiltersCommand}" Style="{StaticResource PrimaryButton}"/>
             </Grid>
         </GroupBox>
 
         <!-- ORDERS DATAGRID -->
-        <DataGrid x:Name="OrdersDataGrid"
-                  Style="{StaticResource StyledDataGrid}"
+        <DataGrid Style="{StaticResource StyledDataGrid}"
                   RowStyle="{StaticResource OrderRow}"
-                  Margin="10,10,10,0"
-                  SelectionChanged="OrdersDataGrid_SelectionChanged">
+                  ItemsSource="{Binding DisplayedOrders}"
+                  SelectedItem="{Binding SelectedOrder}"
+                  Margin="10,10,10,0">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="#" Binding="{Binding OrderNumber}" Width="45"/>
                 <DataGridTextColumn Header="Material" Binding="{Binding MaterialName}" Width="150"/>

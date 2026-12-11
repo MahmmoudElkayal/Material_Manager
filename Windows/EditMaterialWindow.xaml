@@ -9,10 +9,21 @@
         <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
             <Setter Property="Background" Value="#E0E0E0"/>
             <Setter Property="Foreground" Value="#424242"/>
+        </Style>
+
+        <Style x:Name="NameValidationStyle" x:Key="NameInputBox" TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
             <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#BDBDBD"/>
-                </Trigger>
+                <DataTrigger Binding="{Binding IsNameInvalid}" Value="True">
+                    <Setter Property="BorderBrush" Value="Red"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="PriceInputBox" TargetType="TextBox" BasedOn="{StaticResource InputTextBox}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPriceInvalid}" Value="True">
+                    <Setter Property="BorderBrush" Value="Red"/>
+                </DataTrigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
@@ -34,15 +45,16 @@
             <StackPanel>
 
                 <!-- VALIDATION BANNER -->
-                <Border x:Name="ValidationBanner" Visibility="Collapsed"
+                <Border Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVis}}"
                         Background="#FFEBEE" BorderBrush="#E57373" BorderThickness="1"
                         CornerRadius="4" Padding="10,8" Margin="0,0,0,14">
-                    <TextBlock x:Name="ValidationText" Foreground="#B71C1C" FontSize="12" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding ValidationError}" Foreground="#B71C1C" FontSize="12" TextWrapping="Wrap"/>
                 </Border>
 
                 <Label Content="Material Name" Style="{StaticResource FormLabel}"/>
-                <TextBox x:Name="NameBox" Style="{StaticResource InputTextBox}" MaxLength="100"
-                         TextChanged="Input_TextChanged" Margin="0,0,0,12"/>
+                <TextBox x:Name="NameBox" Style="{StaticResource NameInputBox}" MaxLength="100"
+                         Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                         Margin="0,0,0,12"/>
 
                 <Grid Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
@@ -53,29 +65,32 @@
 
                     <StackPanel Grid.Column="0">
                         <Label Content="Category" Style="{StaticResource FormLabel}"/>
-                        <ComboBox x:Name="CategoryCombo" Style="{StaticResource InputComboBox}"
-                                  SelectionChanged="Input_SelectionChanged"/>
+                        <ComboBox Style="{StaticResource InputComboBox}"
+                                  ItemsSource="{Binding Categories}"
+                                  SelectedItem="{Binding SelectedCategory}"/>
                     </StackPanel>
 
                     <StackPanel Grid.Column="2">
                         <Label Content="Unit" Style="{StaticResource FormLabel}"/>
-                        <ComboBox x:Name="UnitCombo" Style="{StaticResource InputComboBox}"
-                                  SelectionChanged="Input_SelectionChanged"/>
+                        <ComboBox Style="{StaticResource InputComboBox}"
+                                  ItemsSource="{Binding Units}"
+                                  SelectedItem="{Binding SelectedUnit}"/>
                     </StackPanel>
                 </Grid>
 
                 <Label Content="Unit Price (EGP)" Style="{StaticResource FormLabel}"/>
-                <TextBox x:Name="PriceBox" Style="{StaticResource InputTextBox}"
-                         TextChanged="Input_TextChanged" Margin="0,0,0,4"/>
+                <TextBox Style="{StaticResource PriceInputBox}"
+                         Text="{Binding PriceText, UpdateSourceTrigger=PropertyChanged}"
+                         Margin="0,0,0,4"/>
 
                 <TextBlock Text="Enter a positive price up to 100,000,000."
                            FontSize="11" Foreground="#757575" Margin="0,0,0,12" TextWrapping="Wrap"/>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-                    <Button x:Name="CancelButton" Content="Cancel" IsCancel="True"
+                    <Button Content="Cancel" IsCancel="True"
                             Click="Cancel_Click" Style="{StaticResource NeutralButton}"
                             MinWidth="90" Margin="0,0,8,0"/>
-                    <Button x:Name="SaveButton" Content="Save" IsDefault="True" IsEnabled="False"
+                    <Button Content="Save" IsDefault="True" IsEnabled="{Binding CanSave}"
                             Click="Save_Click" Style="{StaticResource PrimaryButton}" MinWidth="100"/>
                 </StackPanel>
 

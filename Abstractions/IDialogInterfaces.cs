@@ -25,8 +25,8 @@ namespace ConstructionMaterialManager.Abstractions
             bool enforcePolicy = false);
         bool ShowLogin();
         Material? ShowEditMaterial(Material material, IReadOnlyList<Material> catalog);
-        void ShowCalculator(List<Material> materials, List<Order> orders, Action? onOrderCreated = null);
-        void ShowOrders(List<Order> orders, Action? onOrdersChanged = null);
+        void ShowCalculator(IList<Material> materials, IList<Order> orders, Action? onOrderCreated = null);
+        void ShowOrders(IList<Order> orders, Action? onOrdersChanged = null);
         bool ShowChangePassword();
         void ShowUserManagement();
         void ShowAuditLog();

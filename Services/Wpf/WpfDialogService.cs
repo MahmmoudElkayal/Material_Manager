@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
+using ConstructionMaterialManager.ViewModels;
 using ConstructionMaterialManager.Windows;
 
 namespace ConstructionMaterialManager.Services.Wpf
@@ -92,22 +93,23 @@ namespace ConstructionMaterialManager.Services.Wpf
 
         public bool ShowLogin()
         {
-            var window = new LoginWindow(_authenticationService);
+            var vm = new LoginViewModel(_authenticationService);
+            var window = new LoginWindow(vm);
             return window.ShowDialog() == true && _sessionContext.CurrentUser is not null;
         }
 
         public Material? ShowEditMaterial(Material material, IReadOnlyList<Material> catalog)
         {
-            var window = new EditMaterialWindow(
-                material, catalog, _calculationService, _validationService);
+            var vm = new EditMaterialViewModel(material, catalog, _calculationService, _validationService);
+            var window = new EditMaterialWindow(vm);
             AssignOwnerIfVisible(window);
 
             return window.ShowDialog() == true ? window.UpdatedMaterial : null;
         }
 
-        public void ShowCalculator(List<Material> materials, List<Order> orders, Action? onOrderCreated = null)
+        public void ShowCalculator(IList<Material> materials, IList<Order> orders, Action? onOrderCreated = null)
         {
-            var window = new CalculatorWindow(
+            var vm = new CalculatorViewModel(
                 materials,
                 orders,
                 _sessionContext,
@@ -116,13 +118,14 @@ namespace ConstructionMaterialManager.Services.Wpf
                 _validationService,
                 this,
                 onOrderCreated);
+            var window = new CalculatorWindow(vm);
             AssignOwnerIfVisible(window);
             window.ShowDialog();
         }
 
-        public void ShowOrders(List<Order> orders, Action? onOrdersChanged = null)
+        public void ShowOrders(IList<Order> orders, Action? onOrdersChanged = null)
         {
-            var window = new OrdersWindow(
+            var vm = new OrdersViewModel(
                 orders,
                 _sessionContext,
                 _auditWriter,
@@ -130,27 +133,31 @@ namespace ConstructionMaterialManager.Services.Wpf
                 this,
                 _fileDialogService,
                 onOrdersChanged);
+            var window = new OrdersWindow(vm);
             AssignOwnerIfVisible(window);
             window.ShowDialog();
         }
 
         public bool ShowChangePassword()
         {
-            var window = new ChangePasswordWindow(_authenticationService);
+            var vm = new ChangePasswordViewModel(_authenticationService);
+            var window = new ChangePasswordWindow(vm);
             AssignOwnerIfVisible(window);
             return window.ShowDialog() == true;
         }
 
         public void ShowUserManagement()
         {
-            var window = new UserManagementWindow(_userAdminService, _sessionContext, this);
+            var vm = new UserManagementViewModel(_userAdminService, _sessionContext, this);
+            var window = new UserManagementWindow(vm);
             AssignOwnerIfVisible(window);
             window.ShowDialog();
         }
 
         public void ShowAuditLog()
         {
-            var window = new AuditLogWindow(_auditReader);
+            var vm = new AuditLogViewModel(_auditReader);
+            var window = new AuditLogWindow(vm);
             AssignOwnerIfVisible(window);
             window.ShowDialog();
         }

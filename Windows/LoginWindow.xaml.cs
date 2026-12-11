@@ -1,150 +1,53 @@
 using System;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using ConstructionMaterialManager.Abstractions;
-using ConstructionMaterialManager.Services;
+using ConstructionMaterialManager.ViewModels;
 
 namespace ConstructionMaterialManager.Windows
 {
-    /// <summary>
-    /// Sign-in dialog. Automatically switches to first-run administrator setup when
-    /// the supplied authentication service has no users yet, and fails closed if the
-    /// local user store is corrupted.
-    /// </summary>
     public partial class LoginWindow : Window
     {
-        private readonly IAuthenticationService _authService;
-        private readonly bool _isSetupMode;
-        private bool _isBusy;
+        private readonly LoginViewModel _viewModel;
 
-        public LoginWindow(IAuthenticationService authService)
+        public LoginWindow(LoginViewModel viewModel)
         {
-            ArgumentNullException.ThrowIfNull(authService);
-
-            _authService = authService;
-            _isSetupMode = !authService.IsStoreCorrupted && !authService.HasAnyUsers;
+            _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+            DataContext = _viewModel;
 
             InitializeComponent();
-            ConfigureMode();
 
             SourceInitialized += (_, _) => ShowInTaskbar = Owner is null;
             Loaded += (_, _) =>
             {
-                if (!_authService.IsStoreCorrupted)
-                {
+                if (_viewModel.CanInteract)
                     UsernameBox.Focus();
-                }
             };
-        }
-
-        private void ConfigureMode()
-        {
-            if (_authService.IsStoreCorrupted)
-            {
-                Title = "Sign In Blocked";
-                HeaderTitle.Text = "User Store Error";
-                HeaderSubtitle.Text = "Authentication cannot continue safely.";
-                SubmitButton.Content = "Sign In";
-                ConfirmSection.Visibility = Visibility.Collapsed;
-                UsernameBox.IsEnabled = false;
-                PasswordInput.IsEnabled = false;
-                SubmitButton.IsEnabled = false;
-                ShowError(_authService.StoreErrorMessage);
-                return;
-            }
-
-            if (_isSetupMode)
-            {
-                Title = "First-Run Setup";
-                HeaderTitle.Text = "Create Administrator Account";
-                HeaderSubtitle.Text = "No users exist yet. Create the initial Administrator account to secure this application.";
-                SubmitButton.Content = "Create Admin";
-                ConfirmSection.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                Title = "Sign In";
-                HeaderTitle.Text = "Sign In";
-                HeaderSubtitle.Text = "Enter your credentials to continue.";
-                SubmitButton.Content = "Sign In";
-                ConfirmSection.Visibility = Visibility.Collapsed;
-            }
         }
 
         private async void Submit_Click(object sender, RoutedEventArgs e)
         {
-            if (_isBusy || _authService.IsStoreCorrupted)
-                return;
-
-            HideError();
-
-            string username = UsernameBox.Text.Trim();
-            string password = PasswordInput.Password;
-
-            if (string.IsNullOrWhiteSpace(username))
+            bool succeeded = await _viewModel.SubmitAsync(PasswordInput.Password, ConfirmInput.Password);
+            if (!succeeded)
             {
-                ShowError("Username is required.");
-                UsernameBox.Focus();
-                return;
-            }
-
-            if (string.IsNullOrEmpty(password))
-            {
-                ShowError("Password is required.");
-                PasswordInput.Focus();
-                return;
-            }
-
-            if (_isSetupMode && !string.Equals(password, ConfirmInput.Password, StringComparison.Ordinal))
-            {
-                ShowError("Passwords do not match.");
-                ClearPasswordFields();
-                PasswordInput.Focus();
-                return;
-            }
-
-            SetBusy(true);
-            IOperationResult result;
-            try
-            {
-                result = _isSetupMode
-                    ? await Task.Run(() => _authService.CreateInitialAdmin(username, password))
-                    : await Task.Run(() => _authService.Login(username, password));
-            }
-            finally
-            {
-                SetBusy(false);
-            }
-
-            if (!result.Success)
-            {
-                ShowError(result.ErrorMessage);
-                if (_isSetupMode)
+                if (_viewModel.IsSetupMode)
                 {
-                    ClearPasswordFields();
+                    PasswordInput.Clear();
+                    ConfirmInput.Clear();
                 }
                 else
                 {
                     PasswordInput.Clear();
                 }
-                PasswordInput.Focus();
+
+                if (_viewModel.CanInteract)
+                    PasswordInput.Focus();
+
                 return;
             }
 
-            ClearPasswordFields();
+            PasswordInput.Clear();
+            ConfirmInput.Clear();
             DialogResult = true;
-        }
-
-        private void SetBusy(bool busy)
-        {
-            _isBusy = busy;
-            UsernameBox.IsEnabled = !busy && !_authService.IsStoreCorrupted;
-            PasswordInput.IsEnabled = !busy && !_authService.IsStoreCorrupted;
-            ConfirmInput.IsEnabled = !busy && !_authService.IsStoreCorrupted;
-            SubmitButton.IsEnabled = !busy && !_authService.IsStoreCorrupted;
-            CancelButton.IsEnabled = !busy;
-            Cursor = busy ? Cursors.Wait : null;
         }
 
         private void PasswordInput_KeyDown(object sender, KeyEventArgs e)
@@ -158,27 +61,10 @@ namespace ConstructionMaterialManager.Windows
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
-            if (_isBusy)
+            if (!_viewModel.CanCancel)
                 return;
 
             DialogResult = false;
-        }
-
-        private void ClearPasswordFields()
-        {
-            PasswordInput.Clear();
-            ConfirmInput.Clear();
-        }
-
-        private void ShowError(string message)
-        {
-            ErrorText.Text = string.IsNullOrWhiteSpace(message) ? "The operation failed." : message;
-            ErrorBanner.Visibility = Visibility.Visible;
-        }
-
-        private void HideError()
-        {
-            ErrorBanner.Visibility = Visibility.Collapsed;
         }
     }
 }

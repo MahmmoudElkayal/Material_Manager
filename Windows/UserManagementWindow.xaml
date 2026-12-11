@@ -10,11 +10,6 @@
         <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
             <Setter Property="Background" Value="#E0E0E0"/>
             <Setter Property="Foreground" Value="#424242"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#BDBDBD"/>
-                </Trigger>
-            </Style.Triggers>
         </Style>
 
         <Style x:Key="InputPasswordBox" TargetType="PasswordBox">
@@ -24,7 +19,44 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Background" Value="White"/>
         </Style>
+
+        <Style x:Key="StatusBannerStyle" TargetType="Border">
+            <Setter Property="Background" Value="#E8F5E9"/>
+            <Setter Property="BorderBrush" Value="#81C784"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Margin" Value="12,0,12,10"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                    <Setter Property="Background" Value="#FFEBEE"/>
+                    <Setter Property="BorderBrush" Value="#E57373"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="StatusTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#1B5E20"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                    <Setter Property="Foreground" Value="#B71C1C"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
+
+    <Window.Style>
+        <Style TargetType="Window">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                    <Setter Property="Cursor" Value="Wait"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Style>
 
     <DockPanel>
 
@@ -48,26 +80,31 @@
                     <StackPanel Margin="0,0,10,0">
                         <Label Content="Username" Style="{StaticResource FormLabel}"/>
                         <TextBox x:Name="UsernameBox" Style="{StaticResource InputTextBox}"
+                                 Text="{Binding NewUsername, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanCreateUser}"
                                  Width="190" MaxLength="32"/>
                     </StackPanel>
 
                     <StackPanel Margin="0,0,10,0">
                         <Label Content="Password" Style="{StaticResource FormLabel}"/>
                         <PasswordBox x:Name="AddPasswordBox" Style="{StaticResource InputPasswordBox}"
+                                     IsEnabled="{Binding CanCreateUser}"
                                      Width="190" KeyDown="AddPasswordBox_KeyDown"/>
                     </StackPanel>
 
                     <StackPanel Margin="0,0,10,0">
                         <Label Content="Role" Style="{StaticResource FormLabel}"/>
-                        <ComboBox x:Name="RoleCombo" Style="{StaticResource InputComboBox}"
-                                  Width="120" SelectedIndex="0">
-                            <ComboBoxItem Content="User"/>
-                            <ComboBoxItem Content="Admin"/>
-                        </ComboBox>
+                        <ComboBox Style="{StaticResource InputComboBox}"
+                                  ItemsSource="{Binding Roles}"
+                                  SelectedItem="{Binding SelectedRole}"
+                                  IsEnabled="{Binding CanCreateUser}"
+                                  Width="120"/>
                     </StackPanel>
 
-                    <Button x:Name="CreateUserButton" Content="+ Create User"
-                            Click="CreateUser_Click" Style="{StaticResource PrimaryButton}"
+                    <Button Content="+ Create User"
+                            Click="CreateUser_Click"
+                            IsEnabled="{Binding CanCreateUser}"
+                            Style="{StaticResource PrimaryButton}"
                             VerticalAlignment="Bottom" Margin="0,0,0,1"/>
                 </StackPanel>
 
@@ -81,38 +118,39 @@
                 BorderThickness="0,1,0,0" Padding="12,10">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="CloseButton" Content="Close" IsCancel="True"
+                    <Button Content="Close" IsCancel="True"
+                            IsEnabled="{Binding CanClose}"
                             Click="Close_Click" Style="{StaticResource NeutralButton}" MinWidth="90"/>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal">
-                    <Button x:Name="ToggleActiveButton" Content="Toggle Active"
-                            Click="ToggleActive_Click" Style="{StaticResource PrimaryButton}"
-                            IsEnabled="False" Margin="0,0,8,0"/>
-                    <Button x:Name="ToggleRoleButton" Content="Toggle Role"
-                            Click="ToggleRole_Click" Style="{StaticResource PrimaryButton}"
-                            IsEnabled="False" Margin="0,0,8,0"/>
-                    <Button x:Name="ResetPasswordButton" Content="Reset Password"
-                            Click="ResetPassword_Click" Style="{StaticResource PrimaryButton}"
-                            IsEnabled="False" Margin="0,0,8,0"/>
-                    <Button x:Name="UnlockAccountButton" Content="Unlock Account"
-                            Click="UnlockAccount_Click" Style="{StaticResource SuccessButton}"
-                            IsEnabled="False"/>
+                    <Button Content="Toggle Active"
+                            Command="{Binding ToggleActiveCommand}" Style="{StaticResource PrimaryButton}"
+                            Margin="0,0,8,0"/>
+                    <Button Content="Toggle Role"
+                            Command="{Binding ToggleRoleCommand}" Style="{StaticResource PrimaryButton}"
+                            Margin="0,0,8,0"/>
+                    <Button Content="Reset Password"
+                            Command="{Binding ResetPasswordCommand}" Style="{StaticResource PrimaryButton}"
+                            Margin="0,0,8,0"/>
+                    <Button Content="Unlock Account"
+                            Command="{Binding UnlockAccountCommand}" Style="{StaticResource SuccessButton}"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- STATUS BANNER (above action bar) -->
-        <Border x:Name="StatusBanner" DockPanel.Dock="Bottom" Visibility="Collapsed"
-                Background="#E8F5E9" BorderBrush="#81C784" BorderThickness="1"
-                CornerRadius="4" Padding="10,8" Margin="12,0,12,10">
-            <TextBlock x:Name="StatusText" Foreground="#1B5E20" FontSize="12"
-                       FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <!-- STATUS BANNER -->
+        <Border DockPanel.Dock="Bottom"
+                Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}"
+                Style="{StaticResource StatusBannerStyle}">
+            <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource StatusTextStyle}"/>
         </Border>
 
         <!-- USERS GRID -->
-        <DataGrid x:Name="UsersDataGrid" Style="{StaticResource StyledDataGrid}"
-                  Margin="12" SelectionChanged="UsersDataGrid_SelectionChanged">
+        <DataGrid Style="{StaticResource StyledDataGrid}"
+                  ItemsSource="{Binding Users}"
+                  SelectedItem="{Binding SelectedUser}"
+                  Margin="12">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Username" Binding="{Binding Username}" Width="*"/>
                 <DataGridTextColumn Header="Role" Binding="{Binding Role}" Width="90"/>

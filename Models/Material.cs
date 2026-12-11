@@ -1,19 +1,39 @@
-﻿namespace ConstructionMaterialManager.Models
+﻿using ConstructionMaterialManager.ViewModels;
+
+namespace ConstructionMaterialManager.Models
 {
     /// <summary>
     /// Represents a construction material in the catalog.
     /// </summary>
-    public class Material
+    public class Material : ObservableObject
     {
-        public string Name { get; set; } = string.Empty;
+        private string _name = string.Empty;
+        private string _category = string.Empty;
+        private string _unit = string.Empty;
+        private decimal _unitPrice;
 
-        /// <summary>One of: Concrete, Steel, Paint, Tiles, General.</summary>
-        public string Category { get; set; } = string.Empty;
+        public string Name
+        {
+            get => _name;
+            set => SetProperty(ref _name, value);
+        }
 
-        /// <summary>One of: Ton, kg, m³, m², Liter, Piece.</summary>
-        public string Unit { get; set; } = string.Empty;
+        public string Category
+        {
+            get => _category;
+            set => SetProperty(ref _category, value);
+        }
 
-        /// <summary>Price per unit in EGP.</summary>
-        public decimal UnitPrice { get; set; }
+        public string Unit
+        {
+            get => _unit;
+            set => SetProperty(ref _unit, value);
+        }
+
+        public decimal UnitPrice
+        {
+            get => _unitPrice;
+            set => SetProperty(ref _unitPrice, value);
+        }
     }
 }

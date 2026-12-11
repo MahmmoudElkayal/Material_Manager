@@ -2,98 +2,82 @@
 
 A WPF desktop application for managing construction materials, calculating quantities, and tracking purchase orders. Built with .NET 8 and designed for the Egyptian construction market (prices in EGP).
 
-**Version 2.0** adds local user accounts, role-based access control, password-encrypted project files, and a tamper-evident audit trail on top of the original catalog, calculators, and order management features.
+**Version 3.0** upgrades the codebase to a **SOLID + MVVM** architecture with full dependency inversion, segregated interfaces, pluggable storage/export providers (JSON, AES-256-GCM `.cmm`, TXT, and formula-safe CSV), hardened local security, and 242 automated xUnit tests.
 
 ## Features
 
 ### Material Catalog
-- Add, edit, and delete construction materials
+- Add, edit, and delete construction materials (Admin role enforced)
 - Categories: Concrete, Steel, Paint, Tiles, General
 - Units: Ton, kg, m³, m², Liter, Piece
 - Color-coded rows by category
-- Duplicate names are detected case-insensitively; names, categories, units, and prices are validated before saving
+- Real-time validation and case-insensitive duplicate detection
+- Confirmation warning when deleting or renaming a material referenced by existing orders
 
 ### Engineering Calculators
 Four specialized calculators with built-in waste factors:
 
 | Calculator | Formula | Waste |
 |---|---|---|
-| **Concrete** | Volume = L × W × D × Count | +10% (configurable) |
-| **Steel** | Weight = (D² / 162) × Length × Count | +5% (configurable) |
+| **Concrete** | Volume = L × W × D × Count | +10% |
+| **Steel** | Weight = (D² / 162) × Length × Count | +5% |
 | **Paint** | Liters = (Area × Coats) / CoverageRate | — |
 | **Tiles** | Tiles = ceil((L × W) / TileArea × (1 + Waste%)) | Configurable 5–20% |
 
 ### Order Management
-- Create purchase orders from calculator results
-- Track order status (Pending / Delivered)
-- Filter by category, status, and date range
-- Search by material name
-- Export order summary as a text file (with Pending / Delivered / Other counts)
-- Unit-aware ordering: steel results convert from tons to kilograms, and tile results can use the computed piece count when a material is priced per piece
+- Create purchase orders directly from calculator results
+- Unit-aware ordering (`Ton → kg` for Steel, `m² → Piece` for Tiles) and inline mismatch warnings with manual quantity override
+- Track order status (`Pending` / `Delivered`) and record `CreatedBy` + calculation `Notes`
+- Filter by search text, category, status, and date range
+- Export order summaries as **Text (`.txt`)** or **CSV (`.csv`)** with RFC-4180 quoting and CWE-1236 formula-injection neutralization
 
 ### Data Persistence
-- Save and load data as JSON (schema versions 1–10)
-- Summary dashboard with catalog count, order stats, and monthly spending
-- Save and load password-encrypted `.cmm` project files
+- Save and load data as JSON (`.json`, schema versions 1–10)
+- Save and load authenticated password-encrypted **`.cmm`** project files (`CMM-ENC-V2`, backward compatible with `CMM-ENC-V1`)
+- Summary dashboard with catalog count, order stats, and **This Month / All Time** spend toggle
 - Optional sample data set in `sample_data.json`
 
-## Security (v2.0)
+## Security Architecture (v2.1 – v3.0)
 
 All security features run locally; nothing leaves the machine.
 
-### Authentication & Accounts
-- First-run administrator creation; the local store is created once and then locked to that admin
-- Passwords are stored only as **PBKDF2-SHA256** hashes (16-byte random salt, 32-byte hash, 310,000 iterations by default)
-- Password policy: 8–128 characters with at least one uppercase letter, one lowercase letter, and one digit
-- **Account lockout** after 5 failed sign-in attempts (5-minute lockout); administrators can unlock accounts
-- The user store (`users.dat`) is protected with **Windows DPAPI** (`CurrentUser` scope) and written atomically
-- Public account views (`CurrentUser`, `GetUsers()`) never expose hash or salt material
+- **PBKDF2-SHA256 Authentication & Lockout**:
+  - 310,000 iterations, 16-byte CSPRNG salt, 32-byte hash, constant-time `CryptographicOperations.FixedTimeEquals`
+  - Timing-safe unknown-username handling (executes dummy PBKDF2 verification to eliminate timing oracles)
+  - 5-attempt / 5-minute account lockout (`TimeProvider`-driven) with Admin unlock
+  - Password policy: 8–128 chars with at least 1 uppercase, 1 lowercase, and 1 digit
+  - Async PBKDF2 execution off the WPF UI thread (`IsBusy` wait state)
+- **Fail-Closed DPAPI User Store**:
+  - `DpapiUserStore` protects `users.dat` with Windows DPAPI (`CurrentUser` scope), GUID atomic temp-file writes, and a cross-process named `Mutex`
+  - Empty or corrupted `users.dat` fails closed (`IsStoreCorrupted == true`), blocking both sign-in and first-run setup
+- **Session & Idle Auto-Lock**:
+  - Lock / Switch User loop never re-exposes `MainWindow` while unauthenticated
+  - Automatic session lock after **15 minutes** of user inactivity
+- **Role-Based Access Control (RBAC)**:
+  - `Admin` vs `User` roles enforced across `AuthService`, ViewModels, and UI
+  - Last-admin protection prevents deactivating or demoting the final active administrator
+- **Authenticated Encryption (`.cmm`)**:
+  - **AES-256-GCM** (`CMM-ENC-V2`) with PBKDF2-SHA256 key derivation and full header binding (`Format|Kdf|Iterations`) in GCM associated data (AAD), while still decrypting legacy `CMM-ENC-V1` files
+- **Tamper-Evident Audit Log (`audit.jsonl`)**:
+  - Append-only JSONL chained with **keyed HMAC-SHA256** (`audit.jsonl.key` protected by Windows DPAPI), `O(1)` tail cache, and no silent chain reset on corrupt tail lines
+  - `VerifyIntegrity()` detects edited entries, deleted lines, unkeyed SHA-256 chain recomputations, or missing integrity keys
+- **Input, Export & Crash Hardening**:
+  - Re-computed order totals on load, 10 MB file size cap, `MaxDepth` JSON guards, reserved Windows device name blocking (`CON`, `NUL`, `COM1`…), newline-injection sanitization, CSV formula-injection neutralization, and global unhandled exception logging without exposing stack traces
 
-### Role-Based Access Control
-- Roles: `User` and `Admin`
-- Only administrators can create users, activate/deactivate accounts, change roles, reset passwords, unlock accounts, or list all users
-- **Last-admin protection**: the only active administrator cannot be deactivated or demoted, and administrators cannot deactivate their own account
+## SOLID & MVVM Architecture (v3.0)
 
-### Encrypted Project Files
-- Save/load application data as `.cmm` files encrypted with **AES-256-GCM**
-- Encryption keys are derived from the password with PBKDF2-SHA256
-- The envelope records only non-secret parameters (`Format`, `Kdf`, `Iterations`, `Salt`, `Nonce`, `Tag`)
-- Wrong passwords, tampered ciphertext, tampered nonce/tag/salt, and unknown format/KDF headers all fail with a generic error and never leak plaintext
-
-### Audit Log
-- Append-only `audit.jsonl` written as one JSON object per line
-- Each entry stores the SHA-256 hash of the previous entry, starting from `GENESIS`, forming a hash chain
-- `VerifyIntegrity()` detects edited entries, reordered entries, and deleted lines, reporting the first tampered sequence number
-- Newlines, tabs, and control characters in audit fields are sanitized so they cannot forge extra log lines
-- The audit log viewer is available from the main window
-
-### Input & File Validation
-- Central validation for materials, orders, and whole data sets
-- Totals are re-computed and verified on load (`Quantity × UnitPrice` must match `Total`), so tampered files are rejected
-- Duplicate material names and duplicate order numbers are rejected
-- File size limit of **10 MB** for JSON and encrypted files; empty files and malformed JSON are rejected
-- Windows reserved device names (`CON`, `NUL`, `COM1`, `LPT9`, …) and invalid characters are rejected for export paths
-- JSON is written atomically through a temporary file, so a failed save never corrupts an existing file
-
-## v2.0 Improvements & Bug Fixes
-- Added local accounts, RBAC, lockout, password change/reset, and user management UI
-- Added AES-256-GCM encrypted project save/load and a hash-chained audit log
-- Order totals are validated against quantity and unit price on load and before saving
-- Calculator results now align with catalogue units (Ton → kg, m² → piece counts) and clearly flag genuine unit mismatches instead of producing silently wrong orders
-- Decimal parsing used for persistable data is culture-invariant, so comma-decimal locales cannot corrupt numbers
-- The paint calculator accepts wall dimensions (L × H) in addition to a prepared area
-- Tile waste is restricted to 5–20%, and tile counts round up using `Math.Ceiling`
-- The text export reports Pending / Delivered / Other counts and sanitizes newlines in free-text fields
-- Numeric input is bounded and guarded against overflow throughout the calculators and validators
+- **Single Responsibility (SRP)**: Persistence (`DpapiUserStore`), session/auth (`AuthService`), calculation (`DefaultCalculationService`), validation (`DefaultDataValidationService`), storage (`ProjectStorageCoordinator`), exports (`OrderExportCoordinator`), and UI state (`ViewModels/*`) are separated cleanly; WPF code-behind files are thin binding shells.
+- **Open/Closed (OCP)**: Pluggable `IProjectStorageProvider` (`.json`, `.cmm`), `IOrderExporter` (`.txt`, `.csv`), `IUnitConversionRule` (`SteelTonToKgRule`, `TilesAreaToPieceRule`), and strongly-typed domain enums (`MaterialCategory`, `MeasurementUnit`, `OrderStatus`).
+- **Liskov Substitution (LSP)**: Sealed immutable `OperationResult` / `OperationResult<T>` implementing covariant `IOperationResult` / `IOperationResult<out T>`.
+- **Interface Segregation (ISP)**: Windows and ViewModels depend only on narrow contracts (`ISessionContext`, `IAuthenticationService`, `IUserAdministrationService`, `IAuditWriter`, `IAuditReader`, `IDialogService`, `IFileDialogService`, `IApplicationLifecycleService`).
+- **Dependency Inversion (DIP)**: `AppCompositionRoot` wires all dependencies from abstractions down to implementations, enabling 100% headless unit testing of ViewModels and time-dependent lockouts (`TimeProvider`).
 
 ## Tech Stack
 
-- **.NET 8** (WPF)
-- **C# 12** with nullable reference types
-- **System.Text.Json** for serialization
-- **Windows Presentation Foundation** for UI
-- **xUnit** for automated tests
-- **Windows DPAPI** for the local user store
+- **.NET 8** (WPF, `net8.0-windows`)
+- **C# 12** with nullable reference types enabled
+- **System.Text.Json** & **System.Security.Cryptography** (`AesGcm`, `HMACSHA256`, `Rfc2898DeriveBytes`, Windows `ProtectedData`)
+- **xUnit** for automated domain, crypto, architecture, and headless MVVM tests
 
 ## Getting Started
 
@@ -104,10 +88,6 @@ All security features run locally; nothing leaves the machine.
 ### Build & Run
 
 ```bash
-# Clone the repository
-git clone https://github.com/<your-username>/MaterialManager.git
-cd MaterialManager
-
 # Restore dependencies
 dotnet restore MaterialManager.sln
 
@@ -123,72 +103,37 @@ Or open `MaterialManager.sln` in Visual Studio 2022+ and press F5.
 ### Test
 
 ```bash
-# Run the full xUnit suite
+# Run the full xUnit suite (242 tests)
 dotnet test MaterialManager.sln --verbosity normal
 ```
 
-The test project targets `net8.0-windows` and contains 211 tests covering calculators, validation, cryptography, authentication/RBAC, the audit log, and file I/O. Tests never touch the real `%LocalAppData%\ConstructionMaterialManager` folder; each file-based test uses a unique temporary directory and deletes it afterwards.
+All file-based tests run inside unique temporary directories under `%TEMP%` and clean up on disposal, never touching `%LocalAppData%\ConstructionMaterialManager`.
 
 ## Project Structure
 
 ```
 MaterialManager/
-├── MaterialManager.sln                  # Solution (app + tests)
-├── ConstructionMaterialManager.csproj   # WPF application project
-├── sample_data.json                     # Example catalogue and orders
-├── App.xaml / App.xaml.cs               # Application entry point & global styles
-├── Models/
-│   ├── Material.cs                      # Material catalogue entry
-│   ├── Order.cs                         # Purchase order record
-│   ├── AppData.cs                       # JSON persistence container
-│   ├── UserAccount.cs                   # Local account + UserRole enum
-│   └── AuditEntry.cs                    # Hash-chained audit record
+├── MaterialManager.sln                          # Solution (app + tests)
+├── ConstructionMaterialManager.csproj           # WPF application project
+├── sample_data.json                             # Example catalogue and orders
+├── App.xaml / App.xaml.cs                       # Startup composition, styles & global error hooks
+├── Abstractions/                                # Segregated interfaces (ISP / DIP / OCP)
+├── Models/                                      # Observable models, DomainEnums, UserAccount, AuditEntry
+├── ViewModels/                                  # ObservableObject, RelayCommand, AsyncRelayCommand & 8 ViewModels
 ├── Services/
-│   ├── CalculationService.cs            # Concrete, steel, paint, tile & order math
-│   ├── DataValidationService.cs         # Validation, sanitisation, file-path checks
-│   └── OperationResult.cs               # Success/failure result types
-├── Security/
-│   ├── PasswordHasher.cs                # Password policy + PBKDF2-SHA256
-│   ├── EncryptionService.cs             # AES-256-GCM envelope
-│   ├── SecureFileService.cs             # .cmm encrypted project I/O
-│   ├── AuthService.cs                   # Accounts, login, lockout, RBAC
-│   ├── AuditService.cs                  # SHA-256 hash-chained audit log
-│   ├── AppPaths.cs / AppLogger.cs       # Paths and diagnostic logging
-│   ├── IDataProtector.cs                # DPAPI abstraction
-│   └── DpapiDataProtector.cs            # Windows DPAPI implementation
-├── Helpers/
-│   └── FileHelper.cs                    # Atomic JSON I/O and text export
-├── Windows/
-│   ├── MainWindow.xaml                  # Catalog, dashboard, navigation
-│   ├── CalculatorWindow.xaml            # 4-tab engineering calculator
-│   ├── OrdersWindow.xaml                # Order management & filtering
-│   ├── EditMaterialWindow.xaml          # Add/edit material dialog
-│   ├── LoginWindow.xaml                 # Sign-in & first-run admin setup
-│   ├── ChangePasswordWindow.xaml        # Password change dialog
-│   ├── PasswordPromptWindow.xaml        # Password prompt for encrypted files
-│   ├── UserManagementWindow.xaml        # Admin user administration
-│   └── AuditLogWindow.xaml              # Audit log viewer & integrity check
+│   ├── AppCompositionRoot.cs                    # Single Composition Root
+│   ├── OperationResult.cs                       # Sealed immutable LSP result contracts
+│   ├── CalculationService.cs / DefaultCalculationService.cs / DefaultUnitConversionPolicy.cs
+│   ├── DataValidationService.cs / DefaultDataValidationService.cs
+│   ├── Storage/                                 # IProjectStorageProvider (.json, .cmm) & Coordinator
+│   ├── Export/                                  # IOrderExporter (.txt, .csv) & Coordinator
+│   └── Wpf/                                     # WPF dialog, file dialog & lifecycle adapters
+├── Security/                                    # PBKDF2, AES-256-GCM, DPAPI store, Auth, HMAC Audit, Logger
+├── Helpers/                                     # FileHelper (atomic JSON & TXT export)
+├── Windows/                                     # Thin MVVM WPF Views (Main, Calculator, Orders, Auth/Security dialogs)
 └── Tests/
-    └── ConstructionMaterialManager.Tests/
-        ├── ConstructionMaterialManager.Tests.csproj
-        ├── CalculationServiceTests.cs
-        ├── DataValidationServiceTests.cs
-        ├── SecurityCryptoTests.cs
-        ├── AuthAndAuditServiceTests.cs
-        └── FileHelperAndSecureFileTests.cs
+    └── ConstructionMaterialManager.Tests/       # 242 unit, security, SOLID & headless ViewModel tests
 ```
-
-## Local Data Files
-
-When the application runs it stores its data under `%LocalAppData%\ConstructionMaterialManager`:
-
-| File | Purpose |
-|---|---|
-| `users.dat` | DPAPI-protected user account store |
-| `audit.jsonl` | Append-only, hash-chained audit log |
-| `logs/` | Diagnostic application logs |
-
-Project data itself is saved wherever the user chooses, as plain `.json` or encrypted `.cmm`.
 
 ## License
 
