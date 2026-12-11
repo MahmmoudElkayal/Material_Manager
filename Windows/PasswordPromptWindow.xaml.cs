@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Input;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Security;
 using ConstructionMaterialManager.Services;
 
@@ -13,17 +14,20 @@ namespace ConstructionMaterialManager.Windows
     {
         private readonly bool _requireConfirmation;
         private readonly bool _enforcePolicy;
+        private readonly IPasswordHasher _passwordHasher;
 
         public PasswordPromptWindow(
             string title,
             string prompt,
             bool requireConfirmation = false,
-            bool enforcePolicy = false)
+            bool enforcePolicy = false,
+            IPasswordHasher? passwordHasher = null)
         {
             InitializeComponent();
 
             _requireConfirmation = requireConfirmation;
             _enforcePolicy = enforcePolicy;
+            _passwordHasher = passwordHasher ?? new Pbkdf2PasswordHasher();
 
             Title = string.IsNullOrWhiteSpace(title) ? "Password" : title;
             HeaderText.Text = string.IsNullOrWhiteSpace(title) ? "Password Required" : title;
@@ -61,7 +65,7 @@ namespace ConstructionMaterialManager.Windows
 
             if (_enforcePolicy)
             {
-                OperationResult policyResult = PasswordHasher.ValidatePasswordPolicy(password);
+                OperationResult policyResult = _passwordHasher.ValidatePasswordPolicy(password);
                 if (!policyResult.Success)
                 {
                     ShowError(policyResult.ErrorMessage);

@@ -1,9 +1,7 @@
-﻿using ConstructionMaterialManager.Helpers;
+﻿using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
-using ConstructionMaterialManager.Security;
 using ConstructionMaterialManager.Services;
 using Material = ConstructionMaterialManager.Models.Material;
-using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -24,11 +22,16 @@ namespace ConstructionMaterialManager.Windows
             new("Save As", nameof(SaveAsCommand), typeof(MainWindow));
 
         private static readonly Brush NeutralBorderBrush = CreateBrush("#BDBDBD");
-
         private static readonly TimeSpan IdleLockTimeout = TimeSpan.FromMinutes(15);
 
-        private readonly AuthService _authService;
-        private readonly AuditService _auditService;
+        private readonly ISessionContext _sessionContext;
+        private readonly IAuthenticationService _authenticationService;
+        private readonly IAuditWriter _auditWriter;
+        private readonly ICalculationService _calculationService;
+        private readonly IDataValidationService _validationService;
+        private readonly IProjectStorageCoordinator _storageCoordinator;
+        private readonly IDialogService _dialogService;
+        private readonly IFileDialogService _fileDialogService;
         private readonly List<Material> _materials;
         private readonly List<Order> _orders;
         private readonly DispatcherTimer _idleTimer;
@@ -45,10 +48,24 @@ namespace ConstructionMaterialManager.Windows
 
         #region Constructor
 
-        public MainWindow(AuthService authService, AuditService auditService)
+        public MainWindow(
+            ISessionContext sessionContext,
+            IAuthenticationService authenticationService,
+            IAuditWriter auditWriter,
+            ICalculationService calculationService,
+            IDataValidationService validationService,
+            IProjectStorageCoordinator storageCoordinator,
+            IDialogService dialogService,
+            IFileDialogService fileDialogService)
         {
-            _authService = authService ?? throw new ArgumentNullException(nameof(authService));
-            _auditService = auditService ?? throw new ArgumentNullException(nameof(auditService));
+            _sessionContext = sessionContext ?? throw new ArgumentNullException(nameof(sessionContext));
+            _authenticationService = authenticationService ?? throw new ArgumentNullException(nameof(authenticationService));
+            _auditWriter = auditWriter ?? throw new ArgumentNullException(nameof(auditWriter));
+            _calculationService = calculationService ?? throw new ArgumentNullException(nameof(calculationService));
+            _validationService = validationService ?? throw new ArgumentNullException(nameof(validationService));
+            _storageCoordinator = storageCoordinator ?? throw new ArgumentNullException(nameof(storageCoordinator));
+            _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
+            _fileDialogService = fileDialogService ?? throw new ArgumentNullException(nameof(fileDialogService));
 
             _materials = new List<Material>();
             _orders = new List<Order>();
@@ -75,14 +92,14 @@ namespace ConstructionMaterialManager.Windows
         #region Role & Identity
 
         /// <summary>True for administrators; bound by Edit/Delete buttons in the catalog rows.</summary>
-        public bool IsAdminUser => _authService.IsAdmin;
+        public bool IsAdminUser => _sessionContext.IsAdmin;
 
-        private string CurrentUsername => _authService.CurrentUser?.Username ?? string.Empty;
+        private string CurrentUsername => _sessionContext.CurrentUsername;
 
         /// <summary>Applies the RBAC rules for the signed-in account.</summary>
         private void ApplyRolePermissions()
         {
-            bool isAdmin = _authService.IsAdmin;
+            bool isAdmin = _sessionContext.IsAdmin;
 
             if (AddMaterialGroup != null)
             {
@@ -104,7 +121,6 @@ namespace ConstructionMaterialManager.Windows
                 AuditLogMenuItem.IsEnabled = isAdmin;
             }
 
-            // Re-evaluate the IsAdminUser binding used by the row buttons.
             if (MaterialsDataGrid?.ItemsSource != null)
             {
                 MaterialsDataGrid.Items.Refresh();
@@ -119,7 +135,7 @@ namespace ConstructionMaterialManager.Windows
         {
             if (UserStatusText == null) return;
 
-            var user = _authService.CurrentUser;
+            var user = _sessionContext.CurrentUser;
             UserStatusText.Text = user is null
                 ? "User: —"
                 : $"User: {user.Username} ({user.Role})";
@@ -127,11 +143,9 @@ namespace ConstructionMaterialManager.Windows
 
         private void ShowAdminDenied()
         {
-            MessageBox.Show(
+            _dialogService.ShowWarning(
                 "Administrator privileges are required for this action.",
-                "Access Denied",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "Access Denied");
         }
 
         #endregion
@@ -139,7 +153,7 @@ namespace ConstructionMaterialManager.Windows
         #region Data Initialization
 
         /// <summary>Returns a default set of 10 catalog materials for initial load.</summary>
-        private List<Material> GetDefaultCatalog()
+        private static List<Material> GetDefaultCatalog()
         {
             return new List<Material>
             {
@@ -170,7 +184,7 @@ namespace ConstructionMaterialManager.Windows
 
         private void UpdateWindowTitle()
         {
-            var user = _authService.CurrentUser;
+            var user = _sessionContext.CurrentUser;
             string userPart = user is null ? string.Empty : $" — {user.Username} ({user.Role})";
             Title = $"Construction Material Manager{userPart}{(_isDirty ? " *" : string.Empty)}";
         }
@@ -270,29 +284,22 @@ namespace ConstructionMaterialManager.Windows
 
         #region Add Material
 
-        /// <summary>Validates name field on every keystroke; shows red border if invalid.</summary>
         private void NameInput_TextChanged(object sender, TextChangedEventArgs e)
         {
             ValidateAddForm();
         }
 
-        /// <summary>Re-validates the Add form when the price changes.</summary>
         private void PriceInput_TextChanged(object sender, TextChangedEventArgs e)
         {
             ValidatePriceInput();
             ValidateAddForm();
         }
 
-        /// <summary>Re-validates when a ComboBox selection changes.</summary>
         private void AddInput_Changed(object sender, SelectionChangedEventArgs e)
         {
             ValidateAddForm();
         }
 
-        /// <summary>
-        /// Restores the neutral border/tooltip for an empty price box and only shows
-        /// red when the text is present but invalid.
-        /// </summary>
         private void ValidatePriceInput()
         {
             if (PriceInput == null) return;
@@ -306,7 +313,7 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
-            bool valid = CalculationService.TryParsePositiveDecimal(
+            bool valid = _calculationService.TryParsePositiveDecimal(
                 text, out _, DataValidationService.MaxPrice);
 
             PriceInput.BorderBrush = valid ? NeutralBorderBrush : Brushes.Red;
@@ -315,10 +322,6 @@ namespace ConstructionMaterialManager.Windows
                 : "Price must be greater than zero and within the allowed range";
         }
 
-        /// <summary>
-        /// Checks all Add Material fields. Enables Add button only when ALL are valid
-        /// and the signed-in account is an administrator.
-        /// </summary>
         private void ValidateAddForm()
         {
             if (AddMaterialBtn == null) return;
@@ -329,7 +332,7 @@ namespace ConstructionMaterialManager.Windows
 
             bool categoryValid = CategoryInput?.SelectedItem is ComboBoxItem;
             bool unitValid = UnitInput?.SelectedItem is ComboBoxItem;
-            bool priceValid = CalculationService.TryParsePositiveDecimal(
+            bool priceValid = _calculationService.TryParsePositiveDecimal(
                 PriceInput?.Text, out _, DataValidationService.MaxPrice);
 
             if (NameInput != null)
@@ -351,28 +354,26 @@ namespace ConstructionMaterialManager.Windows
                 }
             }
 
-            AddMaterialBtn.IsEnabled = _authService.IsAdmin
+            AddMaterialBtn.IsEnabled = _sessionContext.IsAdmin
                 && nameValid && categoryValid && unitValid && priceValid;
         }
 
-        /// <summary>Adds a validated material to the catalog and refreshes the DataGrid.</summary>
         private void AddMaterial_Click(object sender, RoutedEventArgs e)
         {
-            if (!_authService.IsAdmin)
+            if (!_sessionContext.IsAdmin)
             {
                 ShowAdminDenied();
                 return;
             }
 
-            if (!CalculationService.TryParsePositiveDecimal(
+            if (!_calculationService.TryParsePositiveDecimal(
                     PriceInput.Text, out decimal price, DataValidationService.MaxPrice))
             {
-                MessageBox.Show("Enter a valid positive price.", "Invalid Price",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                _dialogService.ShowWarning("Enter a valid positive price.", "Invalid Price");
                 return;
             }
 
-            string name = DataValidationService.SanitizeText(
+            string name = _validationService.SanitizeText(
                 NameInput.Text, DataValidationService.MaxNameLength);
 
             var material = new Material
@@ -383,19 +384,17 @@ namespace ConstructionMaterialManager.Windows
                 UnitPrice = price
             };
 
-            var validation = DataValidationService.ValidateMaterial(material, _materials);
+            var validation = _validationService.ValidateMaterial(material, _materials);
             if (!validation.Success)
             {
-                MessageBox.Show(validation.ErrorMessage, "Invalid Material",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                _dialogService.ShowWarning(validation.ErrorMessage, "Invalid Material");
                 return;
             }
 
             _materials.Add(material);
-            _auditService.Log(CurrentUsername, "MATERIAL_ADDED", material.Name,
+            _auditWriter.Log(CurrentUsername, "MATERIAL_ADDED", material.Name,
                 $"{material.Category} / {material.Unit} @ {material.UnitPrice:N2}");
 
-            // Clear inputs
             NameInput.Clear();
             CategoryInput.SelectedIndex = -1;
             UnitInput.SelectedIndex = -1;
@@ -411,10 +410,9 @@ namespace ConstructionMaterialManager.Windows
 
         #region Edit / Delete Material
 
-        /// <summary>Opens the edit dialog for the clicked material (Admin only).</summary>
         private void EditMaterial_Click(object sender, RoutedEventArgs e)
         {
-            if (!_authService.IsAdmin)
+            if (!_sessionContext.IsAdmin)
             {
                 ShowAdminDenied();
                 return;
@@ -425,46 +423,43 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
-            var referencedOrders = _orders.Count(o =>
+            int referencedOrders = _orders.Count(o =>
                 string.Equals(o.MaterialName, material.Name, StringComparison.OrdinalIgnoreCase));
 
-            var dialog = new EditMaterialWindow(material, _materials) { Owner = this };
-            if (dialog.ShowDialog() == true && dialog.UpdatedMaterial is not null)
+            Material? updated = _dialogService.ShowEditMaterial(material, _materials);
+            if (updated is null)
             {
-                var updated = dialog.UpdatedMaterial;
-                bool nameChanged = !string.Equals(material.Name, updated.Name, StringComparison.OrdinalIgnoreCase);
-
-                if (nameChanged && referencedOrders > 0)
-                {
-                    var confirmRename = MessageBox.Show(
-                        $"{referencedOrders} existing order(s) reference '{material.Name}'.\n" +
-                        $"Existing order history will retain the original name.\n\nRename anyway?",
-                        "Referenced Material",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Warning);
-
-                    if (confirmRename != MessageBoxResult.Yes)
-                    {
-                        return;
-                    }
-                }
-
-                material.Name = updated.Name;
-                material.Category = updated.Category;
-                material.Unit = updated.Unit;
-                material.UnitPrice = updated.UnitPrice;
-
-                MarkDirty();
-                RefreshAll();
-                _auditService.Log(CurrentUsername, "MATERIAL_UPDATED", material.Name,
-                    $"{material.Category} / {material.Unit} @ {material.UnitPrice:N2}");
+                return;
             }
+
+            bool nameChanged = !string.Equals(material.Name, updated.Name, StringComparison.OrdinalIgnoreCase);
+
+            if (nameChanged && referencedOrders > 0)
+            {
+                if (!_dialogService.Confirm(
+                        $"{referencedOrders} existing order(s) reference '{material.Name}'.\n" +
+                        "Existing order history will retain the original name.\n\nRename anyway?",
+                        "Referenced Material",
+                        isWarning: true))
+                {
+                    return;
+                }
+            }
+
+            material.Name = updated.Name;
+            material.Category = updated.Category;
+            material.Unit = updated.Unit;
+            material.UnitPrice = updated.UnitPrice;
+
+            MarkDirty();
+            RefreshAll();
+            _auditWriter.Log(CurrentUsername, "MATERIAL_UPDATED", material.Name,
+                $"{material.Category} / {material.Unit} @ {material.UnitPrice:N2}");
         }
 
-        /// <summary>Removes the material associated with the clicked Delete button (Admin only).</summary>
         private void DeleteMaterial_Click(object sender, RoutedEventArgs e)
         {
-            if (!_authService.IsAdmin)
+            if (!_sessionContext.IsAdmin)
             {
                 ShowAdminDenied();
                 return;
@@ -482,16 +477,10 @@ namespace ConstructionMaterialManager.Windows
                 ? $"Delete '{material.Name}' from catalog?\n\nNote: {referencedOrders} existing order(s) reference this material."
                 : $"Delete '{material.Name}' from catalog?";
 
-            var result = MessageBox.Show(
-                prompt,
-                "Confirm Delete",
-                MessageBoxButton.YesNo,
-                referencedOrders > 0 ? MessageBoxImage.Warning : MessageBoxImage.Question);
-
-            if (result == MessageBoxResult.Yes)
+            if (_dialogService.Confirm(prompt, "Confirm Delete", isWarning: referencedOrders > 0))
             {
                 _materials.Remove(material);
-                _auditService.Log(CurrentUsername, "MATERIAL_DELETED", material.Name);
+                _auditWriter.Log(CurrentUsername, "MATERIAL_DELETED", material.Name);
                 MarkDirty();
                 RefreshAll();
             }
@@ -501,29 +490,15 @@ namespace ConstructionMaterialManager.Windows
 
         #region Navigation
 
-        /// <summary>Opens the CalculatorWindow, passing catalog, orders and services.</summary>
         private void OpenCalculator_Click(object sender, RoutedEventArgs e)
         {
-            var calcWindow = new CalculatorWindow(
-                _materials, _orders, _authService, _auditService, MarkDirty)
-            {
-                Owner = this
-            };
-
-            calcWindow.ShowDialog();
+            _dialogService.ShowCalculator(_materials, _orders, MarkDirty);
             RefreshAll();
         }
 
-        /// <summary>Opens the OrdersWindow, passing orders and services.</summary>
         private void OpenOrders_Click(object sender, RoutedEventArgs e)
         {
-            var ordersWindow = new OrdersWindow(
-                _orders, _authService, _auditService, MarkDirty)
-            {
-                Owner = this
-            };
-
-            ordersWindow.ShowDialog();
+            _dialogService.ShowOrders(_orders, MarkDirty);
             RefreshAll();
         }
 
@@ -556,19 +531,19 @@ namespace ConstructionMaterialManager.Windows
         {
             if (_isBusy) return;
 
-            var saveDialog = new SaveFileDialog
-            {
-                Filter = "Encrypted Project (*.cmm)|*.cmm",
-                DefaultExt = ".cmm",
-                FileName = string.IsNullOrEmpty(_lastSavedPath)
-                    ? "construction_data"
-                    : System.IO.Path.GetFileNameWithoutExtension(_lastSavedPath),
-                Title = "Save Encrypted Project"
-            };
+            string defaultName = string.IsNullOrEmpty(_lastSavedPath)
+                ? "construction_data"
+                : System.IO.Path.GetFileNameWithoutExtension(_lastSavedPath);
 
-            if (saveDialog.ShowDialog() == true)
+            string? path = _fileDialogService.ShowSaveFile(
+                "Encrypted Project (*.cmm)|*.cmm",
+                ".cmm",
+                defaultName,
+                "Save Encrypted Project");
+
+            if (!string.IsNullOrEmpty(path))
             {
-                await SaveToPathAsync(saveDialog.FileName, forceEncrypt: true);
+                await SaveToPathAsync(path, forceEncrypt: true);
             }
         }
 
@@ -586,8 +561,8 @@ namespace ConstructionMaterialManager.Windows
         {
             if (string.IsNullOrEmpty(_lastSavedPath))
             {
-                return TryShowSaveAsDialog(out string path, out bool encrypt) &&
-                       SaveToPathSync(path, encrypt);
+                string? path = PromptSaveAsPath();
+                return !string.IsNullOrEmpty(path) && SaveToPathSync(path, forceEncrypt: false);
             }
 
             return SaveToPathSync(_lastSavedPath, forceEncrypt: false);
@@ -595,38 +570,26 @@ namespace ConstructionMaterialManager.Windows
 
         private Task<bool> SaveDataAsAsync()
         {
-            if (!TryShowSaveAsDialog(out string path, out bool encrypt))
+            string? path = PromptSaveAsPath();
+            if (string.IsNullOrEmpty(path))
             {
                 return Task.FromResult(false);
             }
 
-            return SaveToPathAsync(path, encrypt);
+            return SaveToPathAsync(path, forceEncrypt: false);
         }
 
-        private bool TryShowSaveAsDialog(out string path, out bool encrypt)
+        private string? PromptSaveAsPath()
         {
-            var saveDialog = new SaveFileDialog
-            {
-                Filter = "Encrypted Project (*.cmm)|*.cmm|JSON Data (*.json)|*.json",
-                DefaultExt = ".cmm",
-                FileName = string.IsNullOrEmpty(_lastSavedPath)
-                    ? "construction_data"
-                    : System.IO.Path.GetFileNameWithoutExtension(_lastSavedPath),
-                Title = "Save Construction Data As"
-            };
+            string defaultName = string.IsNullOrEmpty(_lastSavedPath)
+                ? "construction_data"
+                : System.IO.Path.GetFileNameWithoutExtension(_lastSavedPath);
 
-            if (saveDialog.ShowDialog() != true)
-            {
-                path = string.Empty;
-                encrypt = false;
-                return false;
-            }
-
-            path = saveDialog.FileName;
-            string extension = System.IO.Path.GetExtension(path);
-            encrypt = string.Equals(extension, SecureFileService.EncryptedFileExtension,
-                StringComparison.OrdinalIgnoreCase);
-            return true;
+            return _fileDialogService.ShowSaveFile(
+                _storageCoordinator.BuildSaveFilter(),
+                ".cmm",
+                defaultName,
+                "Save Construction Data As");
         }
 
         private async Task<bool> SaveToPathAsync(string path, bool forceEncrypt)
@@ -634,7 +597,7 @@ namespace ConstructionMaterialManager.Windows
             if (_isBusy) return false;
 
             var appData = CloneCurrentAppData();
-            bool encrypted = forceEncrypt || SecureFileService.IsEncryptedFile(path);
+            bool encrypted = _storageCoordinator.RequiresPasswordForSave(path, forceEncrypt);
             string? password = null;
 
             if (encrypted && !PromptSavePassword(out password))
@@ -647,8 +610,8 @@ namespace ConstructionMaterialManager.Windows
             try
             {
                 result = encrypted
-                    ? await Task.Run(() => SecureFileService.SaveEncrypted(appData, path, password!))
-                    : FileHelper.SaveToJson(appData, path);
+                    ? await Task.Run(() => _storageCoordinator.Save(appData, path, password, forceEncrypt))
+                    : _storageCoordinator.Save(appData, path, password, forceEncrypt);
             }
             finally
             {
@@ -661,7 +624,7 @@ namespace ConstructionMaterialManager.Windows
         private bool SaveToPathSync(string path, bool forceEncrypt)
         {
             var appData = CloneCurrentAppData();
-            bool encrypted = forceEncrypt || SecureFileService.IsEncryptedFile(path);
+            bool encrypted = _storageCoordinator.RequiresPasswordForSave(path, forceEncrypt);
             string? password = null;
 
             if (encrypted && !PromptSavePassword(out password))
@@ -673,9 +636,7 @@ namespace ConstructionMaterialManager.Windows
             OperationResult result;
             try
             {
-                result = encrypted
-                    ? SecureFileService.SaveEncrypted(appData, path, password!)
-                    : FileHelper.SaveToJson(appData, path);
+                result = _storageCoordinator.Save(appData, path, password, forceEncrypt);
             }
             finally
             {
@@ -715,38 +676,20 @@ namespace ConstructionMaterialManager.Windows
 
         private bool PromptSavePassword(out string? password)
         {
-            var prompt = new PasswordPromptWindow(
+            password = _dialogService.PromptPassword(
                 "Save Encrypted File",
                 "Enter password to encrypt the project file:",
                 requireConfirmation: true,
-                enforcePolicy: true)
-            {
-                Owner = this
-            };
+                enforcePolicy: true);
 
-            if (prompt.ShowDialog() != true)
-            {
-                password = null;
-                return false;
-            }
-
-            password = prompt.EnteredPassword;
-            if (string.IsNullOrEmpty(password))
-            {
-                MessageBox.Show("A password is required to encrypt the file.",
-                    "Password Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return false;
-            }
-
-            return true;
+            return !string.IsNullOrEmpty(password);
         }
 
         private bool HandleSaveResult(OperationResult result, string path, bool encrypted)
         {
             if (!result.Success)
             {
-                MessageBox.Show(result.ErrorMessage, "Save Failed",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                _dialogService.ShowError(result.ErrorMessage, "Save Failed");
                 return false;
             }
 
@@ -754,7 +697,7 @@ namespace ConstructionMaterialManager.Windows
             _lastSavedTime = DateTime.Now;
             _isDirty = false;
 
-            _auditService.Log(
+            _auditWriter.Log(
                 CurrentUsername,
                 "DATA_SAVED",
                 System.IO.Path.GetFileName(path),
@@ -771,58 +714,41 @@ namespace ConstructionMaterialManager.Windows
 
             if (_isDirty)
             {
-                var confirmDiscard = MessageBox.Show(
+                DialogConfirmationResult confirmDiscard = _dialogService.ConfirmYesNoCancel(
                     "You have unsaved changes. Save before loading another file?",
-                    "Unsaved Changes",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
+                    "Unsaved Changes");
 
-                if (confirmDiscard == MessageBoxResult.Cancel)
+                if (confirmDiscard == DialogConfirmationResult.Cancel)
                 {
                     return;
                 }
 
-                if (confirmDiscard == MessageBoxResult.Yes && !await SaveProjectAsync())
+                if (confirmDiscard == DialogConfirmationResult.Yes && !await SaveProjectAsync())
                 {
                     return;
                 }
             }
 
-            var openDialog = new OpenFileDialog
-            {
-                Filter = "Supported Files (*.cmm;*.json)|*.cmm;*.json|" +
-                         "Encrypted Project (*.cmm)|*.cmm|JSON Data (*.json)|*.json",
-                Title = "Load / Import Construction Data"
-            };
+            string? path = _fileDialogService.ShowOpenFile(
+                _storageCoordinator.BuildOpenFilter(),
+                "Load / Import Construction Data");
 
-            if (openDialog.ShowDialog() != true)
+            if (string.IsNullOrEmpty(path))
             {
                 return;
             }
 
-            string path = openDialog.FileName;
-            bool encrypted = SecureFileService.IsEncryptedFile(path);
+            bool encrypted = _storageCoordinator.RequiresPasswordForLoad(path);
             string? password = null;
 
             if (encrypted)
             {
-                var prompt = new PasswordPromptWindow(
+                password = _dialogService.PromptPassword(
                     "Decrypt Project File",
-                    "Enter password to unlock this encrypted file:")
-                {
-                    Owner = this
-                };
+                    "Enter password to unlock this encrypted file:");
 
-                if (prompt.ShowDialog() != true)
-                {
-                    return;
-                }
-
-                password = prompt.EnteredPassword;
                 if (string.IsNullOrEmpty(password))
                 {
-                    MessageBox.Show("A password is required to decrypt the file.",
-                        "Password Required", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
             }
@@ -832,8 +758,8 @@ namespace ConstructionMaterialManager.Windows
             try
             {
                 result = encrypted
-                    ? await Task.Run(() => SecureFileService.LoadEncrypted(path, password!))
-                    : FileHelper.LoadFromJson(path);
+                    ? await Task.Run(() => _storageCoordinator.Load(path, password))
+                    : _storageCoordinator.Load(path, password);
             }
             finally
             {
@@ -842,8 +768,7 @@ namespace ConstructionMaterialManager.Windows
 
             if (!result.Success || result.Data is not AppData data)
             {
-                MessageBox.Show(result.ErrorMessage, "Load Failed",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                _dialogService.ShowError(result.ErrorMessage, "Load Failed");
                 return;
             }
 
@@ -859,11 +784,10 @@ namespace ConstructionMaterialManager.Windows
 
             RefreshAll();
             UpdateWindowTitle();
-            _auditService.Log(CurrentUsername, "DATA_LOADED", System.IO.Path.GetFileName(path),
+            _auditWriter.Log(CurrentUsername, "DATA_LOADED", System.IO.Path.GetFileName(path),
                 encrypted ? "Encrypted (.cmm)" : "JSON");
 
-            MessageBox.Show("Data loaded successfully!", "Load Complete",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            _dialogService.ShowInfo("Data loaded successfully!", "Load Complete");
         }
 
         private void SetBusy(bool busy)
@@ -884,26 +808,22 @@ namespace ConstructionMaterialManager.Windows
 
         private void ChangePassword_Click(object sender, RoutedEventArgs e)
         {
-            var window = new ChangePasswordWindow(_authService) { Owner = this };
-            if (window.ShowDialog() == true)
+            if (_dialogService.ShowChangePassword())
             {
-                MessageBox.Show("Your password has been changed.", "Password Changed",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
+                _dialogService.ShowInfo("Your password has been changed.", "Password Changed");
             }
         }
 
         private void ManageUsers_Click(object sender, RoutedEventArgs e)
         {
-            if (!_authService.IsAdmin)
+            if (!_sessionContext.IsAdmin)
             {
                 ShowAdminDenied();
                 return;
             }
 
-            var window = new UserManagementWindow(_authService) { Owner = this };
-            window.ShowDialog();
+            _dialogService.ShowUserManagement();
 
-            // A role change may affect this session; refresh everything.
             ApplyRolePermissions();
             RefreshAll();
             UpdateWindowTitle();
@@ -911,14 +831,13 @@ namespace ConstructionMaterialManager.Windows
 
         private void AuditLog_Click(object sender, RoutedEventArgs e)
         {
-            if (!_authService.IsAdmin)
+            if (!_sessionContext.IsAdmin)
             {
                 ShowAdminDenied();
                 return;
             }
 
-            var window = new AuditLogWindow(_auditService) { Owner = this };
-            window.ShowDialog();
+            _dialogService.ShowAuditLog();
         }
 
         private void LockSwitchUser_Click(object sender, RoutedEventArgs e)
@@ -933,7 +852,7 @@ namespace ConstructionMaterialManager.Windows
 
         private void IdleTimer_Tick(object? sender, EventArgs e)
         {
-            if (_isLocking || _isBusy || !IsVisible || _authService.CurrentUser is null)
+            if (_isLocking || _isBusy || !IsVisible || _sessionContext.CurrentUser is null)
             {
                 return;
             }
@@ -968,20 +887,17 @@ namespace ConstructionMaterialManager.Windows
 
                 if (dueToIdle)
                 {
-                    _auditService.Log(CurrentUsername, "SESSION_IDLE_LOCK", CurrentUsername,
+                    _auditWriter.Log(CurrentUsername, "SESSION_IDLE_LOCK", CurrentUsername,
                         $"Locked after {IdleLockTimeout.TotalMinutes:0} minutes of inactivity");
                 }
 
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 Hide();
-                _authService.Logout();
+                _authenticationService.Logout();
 
                 while (true)
                 {
-                    var loginWindow = new LoginWindow(_authService);
-                    bool signedIn = loginWindow.ShowDialog() == true && _authService.CurrentUser is not null;
-
-                    if (signedIn)
+                    if (_dialogService.ShowLogin())
                     {
                         _lastActivityUtc = DateTime.UtcNow;
                         app.ShutdownMode = normalMode;
@@ -993,26 +909,23 @@ namespace ConstructionMaterialManager.Windows
                         return;
                     }
 
-                    // Never re-show MainWindow while unauthenticated.
                     if (!_isDirty)
                     {
                         app.Shutdown(0);
                         return;
                     }
 
-                    var result = MessageBox.Show(
+                    DialogConfirmationResult result = _dialogService.ConfirmYesNoCancel(
                         "Sign-in was cancelled. Save unsaved changes before exiting?\n\n" +
                         "Yes = Save & Exit\nNo = Discard & Exit\nCancel = Return to Sign In",
-                        "Unsaved Changes",
-                        MessageBoxButton.YesNoCancel,
-                        MessageBoxImage.Warning);
+                        "Unsaved Changes");
 
-                    if (result == MessageBoxResult.Cancel)
+                    if (result == DialogConfirmationResult.Cancel)
                     {
                         continue;
                     }
 
-                    if (result == MessageBoxResult.Yes && !SaveProjectSync())
+                    if (result == DialogConfirmationResult.Yes && !SaveProjectSync())
                     {
                         continue;
                     }
@@ -1032,7 +945,6 @@ namespace ConstructionMaterialManager.Windows
 
         #region Window Events
 
-        /// <summary>Asks to save only when there are unsaved changes; Cancel aborts the close.</summary>
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             if (!_isDirty)
@@ -1040,20 +952,18 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
-            var result = MessageBox.Show(
+            DialogConfirmationResult result = _dialogService.ConfirmYesNoCancel(
                 "You have unsaved changes. Save before closing?",
-                "Unsaved Changes",
-                MessageBoxButton.YesNoCancel,
-                MessageBoxImage.Warning);
+                "Unsaved Changes");
 
-            if (result == MessageBoxResult.Yes)
+            if (result == DialogConfirmationResult.Yes)
             {
                 if (!SaveProjectSync())
                 {
                     e.Cancel = true;
                 }
             }
-            else if (result == MessageBoxResult.Cancel)
+            else if (result == DialogConfirmationResult.Cancel)
             {
                 e.Cancel = true;
             }
@@ -1061,20 +971,18 @@ namespace ConstructionMaterialManager.Windows
 
         private void About_Click(object sender, RoutedEventArgs e)
         {
-            MessageBox.Show(
+            _dialogService.ShowInfo(
                 "Construction Material Calculator & Order Manager\n\n" +
-                "Version: 2.0\n" +
+                "Version: 3.0\n" +
                 "ITI | AEC-Intake-46\n" +
                 "WPF Final Project\n\n" +
                 "Features:\n" +
                 "• Material Catalog Management\n" +
                 "• 4 Engineering Calculators\n" +
-                "• Order Creation & Tracking\n" +
-                "• JSON & Encrypted (.cmm) Save/Load\n" +
-                "• Local Users, Roles & Audit Log",
-                "About",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+                "• Order Creation, Tracking, TXT & CSV Export\n" +
+                "• JSON & AES-256-GCM Encrypted (.cmm) Save/Load\n" +
+                "• Local Users, RBAC & HMAC-SHA256 Audit Log",
+                "About");
         }
 
         #endregion

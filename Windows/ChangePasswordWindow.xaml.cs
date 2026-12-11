@@ -2,7 +2,7 @@ using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using ConstructionMaterialManager.Security;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager.Windows
@@ -12,10 +12,10 @@ namespace ConstructionMaterialManager.Windows
     /// </summary>
     public partial class ChangePasswordWindow : Window
     {
-        private readonly AuthService _authService;
+        private readonly IAuthenticationService _authService;
         private bool _isBusy;
 
-        public ChangePasswordWindow(AuthService authService)
+        public ChangePasswordWindow(IAuthenticationService authService)
         {
             ArgumentNullException.ThrowIfNull(authService);
 

@@ -2,23 +2,23 @@ using System;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using ConstructionMaterialManager.Security;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager.Windows
 {
     /// <summary>
     /// Sign-in dialog. Automatically switches to first-run administrator setup when
-    /// the supplied <see cref="AuthService"/> has no users yet, and fails closed if the
+    /// the supplied authentication service has no users yet, and fails closed if the
     /// local user store is corrupted.
     /// </summary>
     public partial class LoginWindow : Window
     {
-        private readonly AuthService _authService;
+        private readonly IAuthenticationService _authService;
         private readonly bool _isSetupMode;
         private bool _isBusy;
 
-        public LoginWindow(AuthService authService)
+        public LoginWindow(IAuthenticationService authService)
         {
             ArgumentNullException.ThrowIfNull(authService);
 
@@ -105,7 +105,7 @@ namespace ConstructionMaterialManager.Windows
             }
 
             SetBusy(true);
-            OperationResult result;
+            IOperationResult result;
             try
             {
                 result = _isSetupMode

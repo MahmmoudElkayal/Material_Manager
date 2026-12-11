@@ -2,16 +2,21 @@
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
-using ConstructionMaterialManager.Security;
-using ConstructionMaterialManager.Windows;
+using ConstructionMaterialManager.Abstractions;
+using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager
 {
     public partial class App : Application
     {
+        private IAppLogger? _logger;
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+
+            var root = new AppCompositionRoot();
+            _logger = root.Logger;
 
             // Global crash guards: log everything, never surface a raw stack trace.
             DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -22,17 +27,13 @@ namespace ConstructionMaterialManager
             // application alive explicitly and switch modes once MainWindow is shown.
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-            var auditService = new AuditService();
-            var authService = new AuthService(auditService: auditService);
-
-            var loginWindow = new LoginWindow(authService);
-            if (loginWindow.ShowDialog() != true || authService.CurrentUser is null)
+            if (!root.DialogService.ShowLogin())
             {
                 Shutdown(0);
                 return;
             }
 
-            var mainWindow = new MainWindow(authService, auditService);
+            var mainWindow = root.CreateMainWindow();
             MainWindow = mainWindow;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             mainWindow.Show();
@@ -40,7 +41,7 @@ namespace ConstructionMaterialManager
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
         {
-            AppLogger.LogError("DispatcherUnhandledException", e.Exception);
+            _logger?.LogError("DispatcherUnhandledException", e.Exception);
 
             MessageBox.Show(
                 "An unexpected error occurred. The application will try to continue.\n\n" +
@@ -56,11 +57,11 @@ namespace ConstructionMaterialManager
         {
             if (e.ExceptionObject is Exception exception)
             {
-                AppLogger.LogError("AppDomain.UnhandledException", exception);
+                _logger?.LogError("AppDomain.UnhandledException", exception);
             }
             else
             {
-                AppLogger.LogInfo(
+                _logger?.LogInfo(
                     "AppDomain.UnhandledException",
                     e.ExceptionObject?.ToString() ?? "(no exception information)");
             }
@@ -68,7 +69,7 @@ namespace ConstructionMaterialManager
 
         private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
         {
-            AppLogger.LogError("TaskScheduler.UnobservedTaskException", e.Exception);
+            _logger?.LogError("TaskScheduler.UnobservedTaskException", e.Exception);
             e.SetObserved();
         }
     }

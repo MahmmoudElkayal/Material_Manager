@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using ConstructionMaterialManager.Helpers;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
-using ConstructionMaterialManager.Security;
-using Microsoft.Win32;
 
 namespace ConstructionMaterialManager.Windows
 {
@@ -15,8 +13,11 @@ namespace ConstructionMaterialManager.Windows
         #region Fields
 
         private readonly List<Order> _allOrders;
-        private readonly AuthService _authService;
-        private readonly AuditService _auditService;
+        private readonly ISessionContext _sessionContext;
+        private readonly IAuditWriter _auditWriter;
+        private readonly IOrderExportCoordinator _exportCoordinator;
+        private readonly IDialogService _dialogService;
+        private readonly IFileDialogService _fileDialogService;
         private readonly Action? _onOrdersChanged;
 
         private bool _isUpdatingFilters;
@@ -27,13 +28,19 @@ namespace ConstructionMaterialManager.Windows
 
         public OrdersWindow(
             List<Order> orders,
-            AuthService authService,
-            AuditService auditService,
+            ISessionContext sessionContext,
+            IAuditWriter auditWriter,
+            IOrderExportCoordinator exportCoordinator,
+            IDialogService dialogService,
+            IFileDialogService fileDialogService,
             Action? onOrdersChanged = null)
         {
             _allOrders = orders ?? new List<Order>();
-            _authService = authService ?? throw new ArgumentNullException(nameof(authService));
-            _auditService = auditService ?? throw new ArgumentNullException(nameof(auditService));
+            _sessionContext = sessionContext ?? throw new ArgumentNullException(nameof(sessionContext));
+            _auditWriter = auditWriter ?? throw new ArgumentNullException(nameof(auditWriter));
+            _exportCoordinator = exportCoordinator ?? throw new ArgumentNullException(nameof(exportCoordinator));
+            _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
+            _fileDialogService = fileDialogService ?? throw new ArgumentNullException(nameof(fileDialogService));
             _onOrdersChanged = onOrdersChanged;
 
             InitializeComponent();
@@ -249,7 +256,7 @@ namespace ConstructionMaterialManager.Windows
         /// </summary>
         private void UpdateActionButtons()
         {
-            bool isAdmin = _authService.IsAdmin;
+            bool isAdmin = _sessionContext.IsAdmin;
 
             if (OrdersDataGrid.SelectedItem is Order selected)
             {
@@ -277,8 +284,8 @@ namespace ConstructionMaterialManager.Windows
             if (OrdersDataGrid.SelectedItem is not Order selected) return;
 
             selected.Status = "Delivered";
-            _auditService.Log(
-                _authService.CurrentUser?.Username ?? string.Empty,
+            _auditWriter.Log(
+                _sessionContext.CurrentUsername,
                 "ORDER_DELIVERED",
                 selected.MaterialName,
                 $"Order #{selected.OrderNumber}");
@@ -290,29 +297,24 @@ namespace ConstructionMaterialManager.Windows
         /// <summary>Deletes the selected order after confirming with the user (Admin only).</summary>
         private void Delete_Click(object sender, RoutedEventArgs e)
         {
-            if (!_authService.IsAdmin)
+            if (!_sessionContext.IsAdmin)
             {
-                MessageBox.Show(
+                _dialogService.ShowWarning(
                     "Administrator privileges are required to delete orders.",
-                    "Access Denied",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                    "Access Denied");
                 return;
             }
 
             if (OrdersDataGrid.SelectedItem is not Order selected) return;
 
-            var result = MessageBox.Show(
-                $"Are you sure you want to delete order #{selected.OrderNumber} ({selected.MaterialName})?",
-                "Confirm Delete",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-
-            if (result == MessageBoxResult.Yes)
+            if (_dialogService.Confirm(
+                    $"Are you sure you want to delete order #{selected.OrderNumber} ({selected.MaterialName})?",
+                    "Confirm Delete",
+                    isWarning: true))
             {
                 _allOrders.Remove(selected);
-                _auditService.Log(
-                    _authService.CurrentUser?.Username ?? string.Empty,
+                _auditWriter.Log(
+                    _sessionContext.CurrentUsername,
                     "ORDER_DELETED",
                     selected.MaterialName,
                     $"Order #{selected.OrderNumber}");
@@ -323,44 +325,40 @@ namespace ConstructionMaterialManager.Windows
         }
 
         /// <summary>
-        /// Exports a plain-text summary of the currently displayed orders to a .txt file.
+        /// Exports the currently displayed orders to a supported summary format (.txt or .csv).
         /// </summary>
         private void ExportSummary_Click(object sender, RoutedEventArgs e)
         {
-            var saveDialog = new SaveFileDialog
-            {
-                Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*",
-                DefaultExt = ".txt",
-                FileName = $"orders_summary_{DateTime.Now:yyyyMMdd}",
-                Title = "Export Order Summary"
-            };
+            string? filePath = _fileDialogService.ShowSaveFile(
+                _exportCoordinator.BuildFilter(),
+                ".txt",
+                $"orders_summary_{DateTime.Now:yyyyMMdd}",
+                "Export Order Summary");
 
-            if (saveDialog.ShowDialog() != true)
+            if (string.IsNullOrEmpty(filePath))
             {
                 return;
             }
 
             var displayed = OrdersDataGrid.ItemsSource as List<Order> ?? _allOrders;
-            var result = FileHelper.ExportSummaryToTxt(
+            var result = _exportCoordinator.Export(
                 displayed,
-                saveDialog.FileName,
-                _authService.CurrentUser?.Username);
+                filePath,
+                _sessionContext.CurrentUsername);
 
             if (!result.Success)
             {
-                MessageBox.Show(result.ErrorMessage, "Export Failed",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                _dialogService.ShowError(result.ErrorMessage, "Export Failed");
                 return;
             }
 
-            _auditService.Log(
-                _authService.CurrentUser?.Username ?? string.Empty,
+            _auditWriter.Log(
+                _sessionContext.CurrentUsername,
                 "ORDERS_EXPORTED",
-                System.IO.Path.GetFileName(saveDialog.FileName),
+                System.IO.Path.GetFileName(filePath),
                 $"{displayed.Count} order(s)");
 
-            MessageBox.Show("Summary exported successfully!", "Export Complete",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            _dialogService.ShowInfo("Summary exported successfully!", "Export Complete");
         }
 
         #endregion

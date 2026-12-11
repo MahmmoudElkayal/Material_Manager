@@ -1,64 +1,103 @@
+using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 
 namespace ConstructionMaterialManager.Services
 {
     /// <summary>
-    /// Result of an operation that can either succeed or fail with a message.
-    /// Failures never surface UI dialogs; callers decide how to present the message.
+    /// Common read-only contract for operation results (LSP-compliant: both non-generic
+    /// and generic results satisfy the same contract without hiding static factory members).
     /// </summary>
-    public class OperationResult
+    public interface IOperationResult
     {
-        public bool Success { get; init; }
+        bool Success { get; }
+        string ErrorMessage { get; }
+        IReadOnlyList<string> Warnings { get; }
+    }
 
-        public string ErrorMessage { get; init; } = string.Empty;
+    public interface IOperationResult<out T> : IOperationResult
+    {
+        T? Data { get; }
+    }
 
-        public List<string> Warnings { get; init; } = new List<string>();
+    /// <summary>
+    /// Immutable result of an operation that can succeed or fail with a user-facing message.
+    /// </summary>
+    public sealed class OperationResult : IOperationResult
+    {
+        private static readonly IReadOnlyList<string> EmptyWarnings = Array.Empty<string>();
+
+        private OperationResult(bool success, string errorMessage, IReadOnlyList<string> warnings)
+        {
+            Success = success;
+            ErrorMessage = errorMessage;
+            Warnings = warnings;
+        }
+
+        public bool Success { get; }
+
+        public string ErrorMessage { get; }
+
+        public IReadOnlyList<string> Warnings { get; }
 
         public static OperationResult Ok(IEnumerable<string>? warnings = null)
         {
-            return new OperationResult
-            {
-                Success = true,
-                Warnings = warnings is null ? new List<string>() : new List<string>(warnings)
-            };
+            return new OperationResult(true, string.Empty, FreezeWarnings(warnings));
         }
 
         public static OperationResult Fail(string errorMessage, IEnumerable<string>? warnings = null)
         {
-            return new OperationResult
-            {
-                Success = false,
-                ErrorMessage = errorMessage ?? string.Empty,
-                Warnings = warnings is null ? new List<string>() : new List<string>(warnings)
-            };
+            return new OperationResult(false, errorMessage ?? string.Empty, FreezeWarnings(warnings));
+        }
+
+        internal static IReadOnlyList<string> FreezeWarnings(IEnumerable<string>? warnings)
+        {
+            if (warnings is null)
+                return EmptyWarnings;
+
+            var list = new List<string>(warnings);
+            return list.Count == 0 ? EmptyWarnings : new ReadOnlyCollection<string>(list);
         }
     }
 
     /// <summary>
-    /// Operation result that carries a payload on success.
+    /// Immutable operation result carrying a non-null payload on success.
     /// </summary>
-    public class OperationResult<T> : OperationResult
+    public sealed class OperationResult<T> : IOperationResult<T>
     {
-        public T? Data { get; init; }
+        private OperationResult(bool success, T? data, string errorMessage, IReadOnlyList<string> warnings)
+        {
+            Success = success;
+            Data = data;
+            ErrorMessage = errorMessage;
+            Warnings = warnings;
+        }
+
+        public bool Success { get; }
+
+        public T? Data { get; }
+
+        public string ErrorMessage { get; }
+
+        public IReadOnlyList<string> Warnings { get; }
 
         public static OperationResult<T> Ok(T data, IEnumerable<string>? warnings = null)
         {
-            return new OperationResult<T>
-            {
-                Success = true,
-                Data = data,
-                Warnings = warnings is null ? new List<string>() : new List<string>(warnings)
-            };
+            ArgumentNullException.ThrowIfNull(data);
+            return new OperationResult<T>(
+                true,
+                data,
+                string.Empty,
+                OperationResult.FreezeWarnings(warnings));
         }
 
-        public new static OperationResult<T> Fail(string errorMessage, IEnumerable<string>? warnings = null)
+        public static OperationResult<T> Fail(string errorMessage, IEnumerable<string>? warnings = null)
         {
-            return new OperationResult<T>
-            {
-                Success = false,
-                ErrorMessage = errorMessage ?? string.Empty,
-                Warnings = warnings is null ? new List<string>() : new List<string>(warnings)
-            };
+            return new OperationResult<T>(
+                false,
+                default,
+                errorMessage ?? string.Empty,
+                OperationResult.FreezeWarnings(warnings));
         }
     }
 }

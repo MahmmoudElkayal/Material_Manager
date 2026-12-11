@@ -1,24 +1,18 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
-using System.Threading;
-using ConstructionMaterialManager.Helpers;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager.Security
 {
     /// <summary>
-    /// Manages local user accounts: initial admin creation, sign-in, lockout handling,
-    /// role changes, and password management. The user store is DPAPI-protected and
-    /// written atomically. Passwords are only stored as salted PBKDF2 hashes, and the
-    /// public account views never expose hash material.
+    /// Coordinates local authentication, account administration, session state, and lockout
+    /// enforcement while delegating persistence to <see cref="IUserStore"/>, password hashing
+    /// to <see cref="IPasswordHasher"/>, and auditing to <see cref="IAuditWriter"/>.
     /// </summary>
-    public sealed class AuthService
+    public sealed class AuthService : ISessionContext, IAuthenticationService, IUserAdministrationService
     {
         public const int MaxFailedAttempts = 5;
         public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(5);
@@ -26,22 +20,14 @@ namespace ConstructionMaterialManager.Security
         private const int MinUsernameLength = 3;
         private const int MaxUsernameLength = 32;
         private const string AdminRequiredMessage = "Administrator privileges are required for this action.";
-        private const string DefaultStoreCorruptedMessage =
-            "The local user store could not be read or has been tampered with. Sign-in is blocked for safety.";
-
-        private static readonly JsonSerializerOptions s_jsonOptions = new JsonSerializerOptions
-        {
-            WriteIndented = false
-        };
 
         private static readonly (string Hash, string Salt, int Iterations) s_dummyPbkdf2 =
             PasswordHasher.HashPassword("TimingSafeDummy!1");
 
-        private readonly string _storageFilePath;
-        private readonly IDataProtector _protector;
-        private readonly AuditService? _auditService;
+        private readonly IUserStore _userStore;
+        private readonly IPasswordHasher _passwordHasher;
+        private readonly IAuditWriter? _auditWriter;
         private readonly TimeProvider _timeProvider;
-        private readonly string _storeMutexName;
         private readonly List<UserAccount> _users = new List<UserAccount>();
 
         private string? _currentUsername;
@@ -52,17 +38,29 @@ namespace ConstructionMaterialManager.Security
             IDataProtector? protector = null,
             AuditService? auditService = null,
             TimeProvider? timeProvider = null)
+            : this(
+                new DpapiUserStore(storageFilePath, protector),
+                new Pbkdf2PasswordHasher(),
+                auditService,
+                timeProvider)
         {
-            _storageFilePath = string.IsNullOrWhiteSpace(storageFilePath)
-                ? AppPaths.UsersFilePath
-                : storageFilePath;
-            _protector = protector ?? new DpapiDataProtector();
-            _auditService = auditService;
+        }
+
+        public AuthService(
+            IUserStore userStore,
+            IPasswordHasher passwordHasher,
+            IAuditWriter? auditWriter = null,
+            TimeProvider? timeProvider = null)
+        {
+            _userStore = userStore ?? throw new ArgumentNullException(nameof(userStore));
+            _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
+            _auditWriter = auditWriter;
             _timeProvider = timeProvider ?? TimeProvider.System;
-            _storeMutexName = BuildStoreMutexName(_storageFilePath);
 
             LoadUsers();
         }
+
+        public event EventHandler? SessionChanged;
 
         /// <summary>
         /// A non-secret snapshot of the signed-in account, or null when signed out.
@@ -76,6 +74,8 @@ namespace ConstructionMaterialManager.Security
             }
         }
 
+        public string CurrentUsername => _currentUserView?.Username ?? string.Empty;
+
         public bool IsAdmin
         {
             get
@@ -87,15 +87,8 @@ namespace ConstructionMaterialManager.Security
 
         public bool HasAnyUsers => _users.Count > 0;
 
-        /// <summary>
-        /// True when an existing user store file failed integrity, DPAPI, or JSON validation.
-        /// While true, sign-in and first-run setup are blocked (fail-closed).
-        /// </summary>
         public bool IsStoreCorrupted { get; private set; }
 
-        /// <summary>
-        /// Non-empty explanation when <see cref="IsStoreCorrupted"/> is true.
-        /// </summary>
         public string StoreErrorMessage { get; private set; } = string.Empty;
 
         /// <summary>
@@ -138,16 +131,16 @@ namespace ConstructionMaterialManager.Security
             var usernameValidation = ValidateUsername(username);
             if (!usernameValidation.Success)
                 return OperationResult<UserAccount>.Fail(
-                    usernameValidation.ErrorMessage ?? "Invalid username.",
+                    usernameValidation.ErrorMessage,
                     usernameValidation.Warnings);
 
-            var passwordValidation = PasswordHasher.ValidatePasswordPolicy(password);
+            var passwordValidation = _passwordHasher.ValidatePasswordPolicy(password);
             if (!passwordValidation.Success)
                 return OperationResult<UserAccount>.Fail(
-                    passwordValidation.ErrorMessage ?? "Invalid password.",
+                    passwordValidation.ErrorMessage,
                     passwordValidation.Warnings);
 
-            var (hash, salt, iterations) = PasswordHasher.HashPassword(password);
+            var (hash, salt, iterations) = _passwordHasher.HashPassword(password);
             var admin = new UserAccount
             {
                 Username = username.Trim(),
@@ -166,13 +159,14 @@ namespace ConstructionMaterialManager.Security
             {
                 _users.Remove(admin);
                 return OperationResult<UserAccount>.Fail(
-                    saveResult.ErrorMessage ?? "Could not save the administrator account.",
+                    saveResult.ErrorMessage,
                     saveResult.Warnings);
             }
 
             _currentUsername = admin.Username;
             _currentUserView = SanitizeClone(admin);
             Audit("INITIAL_ADMIN_CREATED", admin.Username);
+            OnSessionChanged();
 
             return OperationResult<UserAccount>.Ok(SanitizeClone(admin));
         }
@@ -192,8 +186,7 @@ namespace ConstructionMaterialManager.Security
 
             if (user is null)
             {
-                // Equalize PBKDF2 timing so unknown usernames cannot be distinguished by latency.
-                _ = PasswordHasher.VerifyPassword(
+                _ = _passwordHasher.VerifyPassword(
                     string.IsNullOrEmpty(password) ? "TimingSafeFallback!1" : password,
                     s_dummyPbkdf2.Hash,
                     s_dummyPbkdf2.Salt,
@@ -223,12 +216,11 @@ namespace ConstructionMaterialManager.Security
                         $"Account is locked. Try again in {remainingMinutes} minute(s).");
                 }
 
-                // Lockout window has expired; reset counters for a clean attempt window.
                 user.FailedLoginAttempts = 0;
                 user.LockoutUntilUtc = null;
             }
 
-            if (!PasswordHasher.VerifyPassword(password, user.PasswordHash, user.PasswordSalt, user.Iterations))
+            if (!_passwordHasher.VerifyPassword(password, user.PasswordHash, user.PasswordSalt, user.Iterations))
             {
                 user.FailedLoginAttempts++;
 
@@ -259,6 +251,7 @@ namespace ConstructionMaterialManager.Security
             _currentUserView = SanitizeClone(user);
 
             AuditFor(user.Username, "LOGIN_SUCCESS", user.Username);
+            OnSessionChanged();
 
             return OperationResult<UserAccount>.Ok(SanitizeClone(user));
         }
@@ -274,6 +267,7 @@ namespace ConstructionMaterialManager.Security
             Audit("LOGOUT", _currentUsername);
             _currentUsername = null;
             _currentUserView = null;
+            OnSessionChanged();
         }
 
         /// <summary>
@@ -285,26 +279,26 @@ namespace ConstructionMaterialManager.Security
             if (user is null)
                 return OperationResult.Fail("You must be signed in to change your password.");
 
-            if (!PasswordHasher.VerifyPassword(currentPassword, user.PasswordHash, user.PasswordSalt, user.Iterations))
+            if (!_passwordHasher.VerifyPassword(currentPassword, user.PasswordHash, user.PasswordSalt, user.Iterations))
             {
                 Audit("PASSWORD_CHANGE_FAILED", user.Username);
                 return OperationResult.Fail("Current password is incorrect.");
             }
 
-            var policyValidation = PasswordHasher.ValidatePasswordPolicy(newPassword);
+            var policyValidation = _passwordHasher.ValidatePasswordPolicy(newPassword);
             if (!policyValidation.Success)
                 return OperationResult.Fail(
-                    policyValidation.ErrorMessage ?? "Invalid password.",
+                    policyValidation.ErrorMessage,
                     policyValidation.Warnings);
 
-            if (PasswordHasher.VerifyPassword(newPassword, user.PasswordHash, user.PasswordSalt, user.Iterations))
+            if (_passwordHasher.VerifyPassword(newPassword, user.PasswordHash, user.PasswordSalt, user.Iterations))
                 return OperationResult.Fail("New password must be different from the current password.");
 
             string previousHash = user.PasswordHash;
             string previousSalt = user.PasswordSalt;
             int previousIterations = user.Iterations;
 
-            var (hash, salt, iterations) = PasswordHasher.HashPassword(newPassword);
+            var (hash, salt, iterations) = _passwordHasher.HashPassword(newPassword);
             user.PasswordHash = hash;
             user.PasswordSalt = salt;
             user.Iterations = iterations;
@@ -334,7 +328,7 @@ namespace ConstructionMaterialManager.Security
             var usernameValidation = ValidateUsername(username);
             if (!usernameValidation.Success)
                 return OperationResult<UserAccount>.Fail(
-                    usernameValidation.ErrorMessage ?? "Invalid username.",
+                    usernameValidation.ErrorMessage,
                     usernameValidation.Warnings);
 
             if (FindUser(username) is not null)
@@ -343,13 +337,13 @@ namespace ConstructionMaterialManager.Security
             if (!Enum.IsDefined(role))
                 return OperationResult<UserAccount>.Fail("Invalid user role.");
 
-            var passwordValidation = PasswordHasher.ValidatePasswordPolicy(password);
+            var passwordValidation = _passwordHasher.ValidatePasswordPolicy(password);
             if (!passwordValidation.Success)
                 return OperationResult<UserAccount>.Fail(
-                    passwordValidation.ErrorMessage ?? "Invalid password.",
+                    passwordValidation.ErrorMessage,
                     passwordValidation.Warnings);
 
-            var (hash, salt, iterations) = PasswordHasher.HashPassword(password);
+            var (hash, salt, iterations) = _passwordHasher.HashPassword(password);
             var user = new UserAccount
             {
                 Username = username.Trim(),
@@ -368,7 +362,7 @@ namespace ConstructionMaterialManager.Security
             {
                 _users.Remove(user);
                 return OperationResult<UserAccount>.Fail(
-                    saveResult.ErrorMessage ?? "Could not save the user account.",
+                    saveResult.ErrorMessage,
                     saveResult.Warnings);
             }
 
@@ -471,10 +465,10 @@ namespace ConstructionMaterialManager.Security
             if (user is null)
                 return OperationResult.Fail("User not found.");
 
-            var policyValidation = PasswordHasher.ValidatePasswordPolicy(newPassword);
+            var policyValidation = _passwordHasher.ValidatePasswordPolicy(newPassword);
             if (!policyValidation.Success)
                 return OperationResult.Fail(
-                    policyValidation.ErrorMessage ?? "Invalid password.",
+                    policyValidation.ErrorMessage,
                     policyValidation.Warnings);
 
             string previousHash = user.PasswordHash;
@@ -483,7 +477,7 @@ namespace ConstructionMaterialManager.Security
             int previousFailedAttempts = user.FailedLoginAttempts;
             DateTime? previousLockout = user.LockoutUntilUtc;
 
-            var (hash, salt, iterations) = PasswordHasher.HashPassword(newPassword);
+            var (hash, salt, iterations) = _passwordHasher.HashPassword(newPassword);
             user.PasswordHash = hash;
             user.PasswordSalt = salt;
             user.Iterations = iterations;
@@ -556,6 +550,28 @@ namespace ConstructionMaterialManager.Security
                 .ToList();
         }
 
+        private void LoadUsers()
+        {
+            OperationResult<List<UserAccount>> result = _userStore.Load(out bool storeCorrupted);
+            _users.Clear();
+
+            if (!result.Success || storeCorrupted)
+            {
+                IsStoreCorrupted = true;
+                StoreErrorMessage = result.ErrorMessage;
+                return;
+            }
+
+            IsStoreCorrupted = false;
+            StoreErrorMessage = string.Empty;
+            if (result.Data is not null)
+            {
+                _users.AddRange(result.Data);
+            }
+        }
+
+        private OperationResult SaveUsers() => _userStore.Save(_users);
+
         private OperationResult? EnsureAdmin(string action)
         {
             if (IsAdmin)
@@ -576,12 +592,17 @@ namespace ConstructionMaterialManager.Security
 
         private void Audit(string action, string target = "", string details = "")
         {
-            _auditService?.Log(_currentUsername ?? string.Empty, action, target, details);
+            _auditWriter?.Log(_currentUsername ?? string.Empty, action, target, details);
         }
 
         private void AuditFor(string? username, string action, string details)
         {
-            _auditService?.Log(username ?? string.Empty, action, string.Empty, details);
+            _auditWriter?.Log(username ?? string.Empty, action, string.Empty, details);
+        }
+
+        private void OnSessionChanged()
+        {
+            SessionChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private UserAccount? FindUser(string? username)
@@ -623,10 +644,12 @@ namespace ConstructionMaterialManager.Security
             {
                 _currentUsername = null;
                 _currentUserView = null;
+                OnSessionChanged();
                 return;
             }
 
             _currentUserView = SanitizeClone(user);
+            OnSessionChanged();
         }
 
         private static UserAccount SanitizeClone(UserAccount source)
@@ -644,187 +667,6 @@ namespace ConstructionMaterialManager.Security
                 CreatedAtUtc = source.CreatedAtUtc,
                 LastLoginUtc = source.LastLoginUtc
             };
-        }
-
-        private void LoadUsers()
-        {
-            ExecuteWithStoreLock(() =>
-            {
-                IsStoreCorrupted = false;
-                StoreErrorMessage = string.Empty;
-
-                try
-                {
-                    if (!File.Exists(_storageFilePath))
-                        return;
-
-                    var fileInfo = new FileInfo(_storageFilePath);
-                    if (fileInfo.Length == 0 || fileInfo.Length > FileHelper.MaxJsonFileSizeBytes)
-                    {
-                        AppLogger.LogInfo(
-                            "AuthService.LoadUsers",
-                            $"User store at '{_storageFilePath}' has invalid size ({fileInfo.Length} bytes). Failing closed.");
-                        MarkStoreCorrupted();
-                        return;
-                    }
-
-                    byte[] protectedBytes = File.ReadAllBytes(_storageFilePath);
-                    byte[] plaintext = _protector.Unprotect(protectedBytes);
-
-                    try
-                    {
-                        string json = Encoding.UTF8.GetString(plaintext);
-                        UserStore? store = JsonSerializer.Deserialize<UserStore>(json, s_jsonOptions);
-
-                        if (store is null || store.Users is null)
-                        {
-                            MarkStoreCorrupted();
-                            return;
-                        }
-
-                        _users.Clear();
-                        foreach (UserAccount? user in store.Users)
-                        {
-                            if (user is not null && !string.IsNullOrWhiteSpace(user.Username))
-                                _users.Add(user);
-                        }
-                    }
-                    finally
-                    {
-                        CryptographicOperations.ZeroMemory(plaintext);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    AppLogger.LogError("AuthService.LoadUsers", ex);
-                    MarkStoreCorrupted();
-                }
-            });
-        }
-
-        private void MarkStoreCorrupted()
-        {
-            _users.Clear();
-            IsStoreCorrupted = true;
-            StoreErrorMessage = DefaultStoreCorruptedMessage;
-        }
-
-        private OperationResult SaveUsers()
-        {
-            return ExecuteWithStoreLock(() =>
-            {
-                string? tempPath = null;
-                try
-                {
-                    string? directory = Path.GetDirectoryName(_storageFilePath);
-                    if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-                        AppPaths.EnsureSecureDirectory(directory);
-
-                    var store = new UserStore();
-                    store.Users.AddRange(_users);
-
-                    string json = JsonSerializer.Serialize(store, s_jsonOptions);
-                    byte[] plaintext = Encoding.UTF8.GetBytes(json);
-
-                    byte[] protectedBytes;
-                    try
-                    {
-                        protectedBytes = _protector.Protect(plaintext);
-                    }
-                    finally
-                    {
-                        CryptographicOperations.ZeroMemory(plaintext);
-                    }
-
-                    tempPath = _storageFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    File.WriteAllBytes(tempPath, protectedBytes);
-                    File.Move(tempPath, _storageFilePath, overwrite: true);
-                    tempPath = null;
-
-                    return OperationResult.Ok();
-                }
-                catch (Exception ex)
-                {
-                    AppLogger.LogError("AuthService.SaveUsers", ex);
-                    return OperationResult.Fail($"Could not save user data: {ex.Message}");
-                }
-                finally
-                {
-                    if (tempPath is not null)
-                        TryDelete(tempPath);
-                }
-            });
-        }
-
-        private void ExecuteWithStoreLock(Action action)
-        {
-            ExecuteWithStoreLock(() =>
-            {
-                action();
-                return true;
-            });
-        }
-
-        private T ExecuteWithStoreLock<T>(Func<T> action)
-        {
-            using var mutex = new Mutex(initiallyOwned: false, name: _storeMutexName);
-            bool acquired = false;
-            try
-            {
-                try
-                {
-                    acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
-                }
-                catch (AbandonedMutexException)
-                {
-                    acquired = true;
-                }
-
-                if (!acquired)
-                    throw new TimeoutException("Timed out waiting for exclusive access to the local user store.");
-
-                return action();
-            }
-            finally
-            {
-                if (acquired)
-                    mutex.ReleaseMutex();
-            }
-        }
-
-        private static string BuildStoreMutexName(string storageFilePath)
-        {
-            string normalized;
-            try
-            {
-                normalized = Path.GetFullPath(storageFilePath).ToUpperInvariant();
-            }
-            catch
-            {
-                normalized = storageFilePath;
-            }
-
-            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
-            string hex = Convert.ToHexString(hash.AsSpan(0, 16));
-            return $"Local\\CMM_UserStore_{hex}";
-        }
-
-        private static void TryDelete(string path)
-        {
-            try
-            {
-                if (File.Exists(path))
-                    File.Delete(path);
-            }
-            catch
-            {
-                // Temp file cleanup is best effort.
-            }
-        }
-
-        private sealed class UserStore
-        {
-            public List<UserAccount> Users { get; set; } = new List<UserAccount>();
         }
     }
 }

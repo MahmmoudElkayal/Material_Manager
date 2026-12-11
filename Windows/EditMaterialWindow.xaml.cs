@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Services;
 
@@ -19,15 +20,23 @@ namespace ConstructionMaterialManager.Windows
 
         private readonly Material _originalMaterial;
         private readonly IReadOnlyList<Material> _catalog;
+        private readonly ICalculationService _calculationService;
+        private readonly IDataValidationService _validationService;
         private bool _isValid;
 
-        public EditMaterialWindow(Material material, IReadOnlyList<Material> catalog)
+        public EditMaterialWindow(
+            Material material,
+            IReadOnlyList<Material> catalog,
+            ICalculationService? calculationService = null,
+            IDataValidationService? validationService = null)
         {
             ArgumentNullException.ThrowIfNull(material);
             ArgumentNullException.ThrowIfNull(catalog);
 
             _originalMaterial = material;
             _catalog = catalog;
+            _calculationService = calculationService ?? new DefaultCalculationService();
+            _validationService = validationService ?? new DefaultDataValidationService();
 
             InitializeComponent();
 
@@ -71,10 +80,10 @@ namespace ConstructionMaterialManager.Windows
             if (SaveButton is null || CategoryCombo is null || UnitCombo is null)
                 return;
 
-            string name = DataValidationService.SanitizeText(NameBox.Text);
+            string name = _validationService.SanitizeText(NameBox.Text);
             bool nameValid = name.Length > 0;
 
-            bool priceValid = CalculationService.TryParsePositiveDecimal(
+            bool priceValid = _calculationService.TryParsePositiveDecimal(
                 PriceBox.Text,
                 out decimal price,
                 DataValidationService.MaxPrice);
@@ -100,7 +109,7 @@ namespace ConstructionMaterialManager.Windows
                     UnitPrice = price
                 };
 
-                OperationResult validation = DataValidationService.ValidateMaterial(
+                OperationResult validation = _validationService.ValidateMaterial(
                     candidate,
                     _catalog,
                     excludeSelf: _originalMaterial);
@@ -145,7 +154,7 @@ namespace ConstructionMaterialManager.Windows
             if (!_isValid)
                 return;
 
-            if (!CalculationService.TryParsePositiveDecimal(
+            if (!_calculationService.TryParsePositiveDecimal(
                     PriceBox.Text,
                     out decimal price,
                     DataValidationService.MaxPrice))
@@ -156,13 +165,13 @@ namespace ConstructionMaterialManager.Windows
 
             var updated = new Material
             {
-                Name = DataValidationService.SanitizeText(NameBox.Text),
+                Name = _validationService.SanitizeText(NameBox.Text),
                 Category = CategoryCombo.SelectedItem as string ?? string.Empty,
                 Unit = UnitCombo.SelectedItem as string ?? string.Empty,
                 UnitPrice = price
             };
 
-            OperationResult validation = DataValidationService.ValidateMaterial(
+            OperationResult validation = _validationService.ValidateMaterial(
                 updated,
                 _catalog,
                 excludeSelf: _originalMaterial);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Media;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Security;
 
@@ -20,24 +21,24 @@ namespace ConstructionMaterialManager.Windows
         private static readonly SolidColorBrush TamperedBorder = CreateFrozenBrush(0xE5, 0x73, 0x73);
         private static readonly SolidColorBrush TamperedTextColor = CreateFrozenBrush(0xB7, 0x1C, 0x1C);
 
-        private readonly AuditService _auditService;
+        private readonly IAuditReader _auditReader;
 
-        public AuditLogWindow(AuditService auditService)
+        public AuditLogWindow(IAuditReader auditReader)
         {
-            ArgumentNullException.ThrowIfNull(auditService);
+            ArgumentNullException.ThrowIfNull(auditReader);
 
-            _auditService = auditService;
+            _auditReader = auditReader;
             InitializeComponent();
             LoadAudit();
         }
 
         private void LoadAudit()
         {
-            IReadOnlyList<AuditEntry> entries = _auditService.GetEntries();
+            IReadOnlyList<AuditEntry> entries = _auditReader.GetEntries();
             AuditEntriesGrid.ItemsSource = entries.Reverse().ToList();
             EntryCountText.Text = $"{entries.Count} entry(ies)";
 
-            AuditVerificationResult verification = _auditService.VerifyIntegrity();
+            AuditVerificationResult verification = _auditReader.VerifyIntegrity();
 
             if (verification.IsValid)
             {

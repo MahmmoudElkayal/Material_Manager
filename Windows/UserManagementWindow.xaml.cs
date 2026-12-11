@@ -6,8 +6,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
-using ConstructionMaterialManager.Security;
 using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager.Windows
@@ -25,17 +25,26 @@ namespace ConstructionMaterialManager.Windows
         private static readonly SolidColorBrush ErrorBorder = CreateFrozenBrush(0xE5, 0x73, 0x73);
         private static readonly SolidColorBrush ErrorTextColor = CreateFrozenBrush(0xB7, 0x1C, 0x1C);
 
-        private readonly AuthService _authService;
+        private readonly IUserAdministrationService _userAdminService;
+        private readonly ISessionContext _sessionContext;
+        private readonly IDialogService _dialogService;
         private bool _isBusy;
 
-        public UserManagementWindow(AuthService authService)
+        public UserManagementWindow(
+            IUserAdministrationService userAdminService,
+            ISessionContext sessionContext,
+            IDialogService dialogService)
         {
-            ArgumentNullException.ThrowIfNull(authService);
+            ArgumentNullException.ThrowIfNull(userAdminService);
+            ArgumentNullException.ThrowIfNull(sessionContext);
+            ArgumentNullException.ThrowIfNull(dialogService);
 
-            _authService = authService;
+            _userAdminService = userAdminService;
+            _sessionContext = sessionContext;
+            _dialogService = dialogService;
             InitializeComponent();
 
-            bool isAdmin = _authService.IsAdmin;
+            bool isAdmin = _sessionContext.IsAdmin;
             UsernameBox.IsEnabled = isAdmin;
             AddPasswordBox.IsEnabled = isAdmin;
             RoleCombo.IsEnabled = isAdmin;
@@ -57,7 +66,7 @@ namespace ConstructionMaterialManager.Windows
 
         private void RefreshGrid(string? selectUsername = null)
         {
-            IReadOnlyList<UserAccount> users = _authService.GetUsers();
+            IReadOnlyList<UserAccount> users = _userAdminService.GetUsers();
             UsersDataGrid.ItemsSource = users;
 
             if (!string.IsNullOrWhiteSpace(selectUsername))
@@ -107,7 +116,7 @@ namespace ConstructionMaterialManager.Windows
             OperationResult<UserAccount> result;
             try
             {
-                result = await Task.Run(() => _authService.CreateUser(username, password, role));
+                result = await Task.Run(() => _userAdminService.CreateUser(username, password, role));
             }
             finally
             {
@@ -139,7 +148,7 @@ namespace ConstructionMaterialManager.Windows
                 return;
 
             bool makeActive = !selected.IsActive;
-            OperationResult result = _authService.SetUserActive(selected.Username, makeActive);
+            OperationResult result = _userAdminService.SetUserActive(selected.Username, makeActive);
 
             HandleResult(
                 result,
@@ -154,7 +163,7 @@ namespace ConstructionMaterialManager.Windows
                 return;
 
             UserRole newRole = selected.Role == UserRole.Admin ? UserRole.User : UserRole.Admin;
-            OperationResult result = _authService.SetUserRole(selected.Username, newRole);
+            OperationResult result = _userAdminService.SetUserRole(selected.Username, newRole);
 
             HandleResult(
                 result,
@@ -171,26 +180,22 @@ namespace ConstructionMaterialManager.Windows
             if (selected is null)
                 return;
 
-            var prompt = new PasswordPromptWindow(
+            string? newPassword = _dialogService.PromptPassword(
                 $"Reset Password: {selected.Username}",
                 "Enter a new password for this account:",
                 requireConfirmation: true,
-                enforcePolicy: true)
-            {
-                Owner = this
-            };
+                enforcePolicy: true);
 
-            if (prompt.ShowDialog() != true)
+            if (newPassword is null)
                 return;
 
             string targetUsername = selected.Username;
-            string newPassword = prompt.EnteredPassword;
 
             SetBusy(true);
             OperationResult result;
             try
             {
-                result = await Task.Run(() => _authService.ResetUserPassword(targetUsername, newPassword));
+                result = await Task.Run(() => _userAdminService.ResetUserPassword(targetUsername, newPassword));
             }
             finally
             {
@@ -206,7 +211,7 @@ namespace ConstructionMaterialManager.Windows
             if (selected is null)
                 return;
 
-            OperationResult result = _authService.UnlockUser(selected.Username);
+            OperationResult result = _userAdminService.UnlockUser(selected.Username);
             HandleResult(result, $"Account '{selected.Username}' was unlocked.", selected.Username);
         }
 
@@ -247,7 +252,7 @@ namespace ConstructionMaterialManager.Windows
         private void SetBusy(bool busy)
         {
             _isBusy = busy;
-            bool allowAdmin = !busy && _authService.IsAdmin;
+            bool allowAdmin = !busy && _sessionContext.IsAdmin;
             UsernameBox.IsEnabled = allowAdmin;
             AddPasswordBox.IsEnabled = allowAdmin;
             RoleCombo.IsEnabled = allowAdmin;

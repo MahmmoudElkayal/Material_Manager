@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using ConstructionMaterialManager.Abstractions;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Services;
 
@@ -23,7 +24,7 @@ namespace ConstructionMaterialManager.Security
     /// entry stores the keyed HMAC-SHA256 digest chaining from the previous entry so both
     /// offline edits/deletions and unkeyed chain recomputations are detected.
     /// </summary>
-    public sealed class AuditService
+    public sealed class AuditService : IAuditWriter, IAuditReader
     {
         private const string GenesisHash = "GENESIS";
         private const string CorruptTailMarker = "CORRUPT_TAIL";
