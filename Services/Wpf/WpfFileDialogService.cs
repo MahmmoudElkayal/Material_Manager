@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Windows;
 using ConstructionMaterialManager.Abstractions;
 using Microsoft.Win32;
@@ -38,7 +39,17 @@ namespace ConstructionMaterialManager.Services.Wpf
 
         private static Window? GetActiveOwner()
         {
-            if (Application.Current?.MainWindow is Window main && main.IsVisible)
+            if (Application.Current is null)
+                return null;
+
+            Window? active = Application.Current.Windows
+                .OfType<Window>()
+                .FirstOrDefault(w => w.IsActive && w.IsVisible);
+
+            if (active is not null)
+                return active;
+
+            if (Application.Current.MainWindow is Window main && main.IsVisible)
                 return main;
 
             return null;

@@ -44,14 +44,25 @@ namespace ConstructionMaterialManager.Services.Storage
             if (string.IsNullOrWhiteSpace(filePath))
                 return null;
 
-            string ext = Path.GetExtension(filePath);
+            string trimmedPath = filePath.Trim();
+
+            // Preserve encryption when saving back over an existing encrypted file (e.g., encrypted .json).
+            if (File.Exists(trimmedPath))
+            {
+                IProjectStorageProvider? existingEncrypted = _providers.FirstOrDefault(p =>
+                    p.RequiresPassword && p.CanLoad(trimmedPath));
+                if (existingEncrypted is not null)
+                    return existingEncrypted;
+            }
+
+            string ext = Path.GetExtension(trimmedPath);
             IProjectStorageProvider? byExtension = _providers.FirstOrDefault(p =>
                 string.Equals(p.Extension, ext, StringComparison.OrdinalIgnoreCase));
 
             if (byExtension is not null)
                 return byExtension;
 
-            return _providers.FirstOrDefault(p => p.CanLoad(filePath));
+            return _providers.FirstOrDefault(p => p.CanLoad(trimmedPath));
         }
 
         public IProjectStorageProvider? ResolveForLoad(string filePath)
@@ -59,9 +70,11 @@ namespace ConstructionMaterialManager.Services.Storage
             if (string.IsNullOrWhiteSpace(filePath))
                 return null;
 
+            string trimmedPath = filePath.Trim();
+
             // Check encrypted/specialized sniffers before fallback extension providers.
-            return _providers.FirstOrDefault(p => p.RequiresPassword && p.CanLoad(filePath))
-                ?? _providers.FirstOrDefault(p => p.CanLoad(filePath));
+            return _providers.FirstOrDefault(p => p.RequiresPassword && p.CanLoad(trimmedPath))
+                ?? _providers.FirstOrDefault(p => p.CanLoad(trimmedPath));
         }
 
         public bool RequiresPasswordForSave(string filePath, bool forceEncrypted = false)
@@ -76,7 +89,7 @@ namespace ConstructionMaterialManager.Services.Storage
             if (provider is null)
                 return OperationResult.Fail("Unsupported save file format.");
 
-            return provider.Save(data, filePath, password);
+            return provider.Save(data, filePath.Trim(), password);
         }
 
         public OperationResult<AppData> Load(string filePath, string? password = null)
@@ -85,7 +98,7 @@ namespace ConstructionMaterialManager.Services.Storage
             if (provider is null)
                 return OperationResult<AppData>.Fail("Unsupported project file format.");
 
-            return provider.Load(filePath, password);
+            return provider.Load(filePath.Trim(), password);
         }
     }
 }

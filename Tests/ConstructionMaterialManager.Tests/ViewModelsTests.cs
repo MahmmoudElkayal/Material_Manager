@@ -241,6 +241,77 @@ namespace ConstructionMaterialManager.Tests
             Assert.Contains(_auditService.GetEntries(), e => e.Action == "SESSION_IDLE_LOCK");
         }
 
+        [Fact]
+        public async Task MainViewModel_HandleWindowClosing_ReturnsFalseWhileBusy()
+        {
+            var dialogs = new StubDialogService();
+            var files = new StubFileDialogService
+            {
+                NextSaveFilePath = Path.Combine(_directory, "busy-save.cmm")
+            };
+            dialogs.NextPassword = "Encrypt123!";
+            var lifecycle = new StubLifecycleService();
+            var blockingStorage = new BlockingSaveStorageCoordinator();
+
+            using var vm = new MainViewModel(
+                _authService,
+                _authService,
+                _auditService,
+                _calculationService,
+                _validationService,
+                blockingStorage,
+                dialogs,
+                files,
+                lifecycle,
+                _clock);
+
+            vm.MarkDirty();
+            Task saveTask = vm.SaveCommand.ExecuteAsync();
+            await blockingStorage.SaveStarted.Task;
+
+            Assert.True(vm.IsBusy);
+            Assert.False(vm.HandleWindowClosing());
+
+            blockingStorage.AllowSaveCompletion.SetResult(OperationResult.Ok());
+            await saveTask;
+
+            Assert.False(vm.IsBusy);
+            Assert.False(vm.IsDirty);
+            Assert.True(vm.HandleWindowClosing());
+        }
+
+        [Fact]
+        public void MainViewModel_DeleteMaterial_RefreshesAddFormDuplicateValidation()
+        {
+            var dialogs = new StubDialogService { ConfirmResult = true };
+            var files = new StubFileDialogService();
+            var lifecycle = new StubLifecycleService();
+            using var vm = CreateMainViewModel(dialogs, files, lifecycle);
+
+            Material cement = vm.Materials.First(m => m.Name == "Cement");
+            vm.NewMaterialName = "cement";
+            Assert.True(vm.IsNewNameInvalid);
+
+            vm.DeleteMaterialCommand.Execute(cement);
+
+            Assert.False(vm.IsNewNameInvalid);
+        }
+
+        [Fact]
+        public void MainViewModel_Dispose_DetachesSessionChangedHandler()
+        {
+            var dialogs = new StubDialogService();
+            var files = new StubFileDialogService();
+            var lifecycle = new StubLifecycleService();
+            var vm = CreateMainViewModel(dialogs, files, lifecycle);
+            string before = vm.UserStatusText;
+
+            vm.Dispose();
+            _authService.Logout();
+
+            Assert.Equal(before, vm.UserStatusText);
+        }
+
         // ------------------------------------------------------- CalculatorViewModel
 
         [Fact]
@@ -512,6 +583,32 @@ namespace ConstructionMaterialManager.Tests
             public void ShowMainWindow() => ShowCount++;
             public void SetExplicitShutdownMode(bool explicitShutdown) => ExplicitShutdownMode = explicitShutdown;
             public void Shutdown(int exitCode = 0) => ShutdownCount++;
+        }
+
+        private sealed class BlockingSaveStorageCoordinator : IProjectStorageCoordinator
+        {
+            public TaskCompletionSource<bool> SaveStarted { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TaskCompletionSource<OperationResult> AllowSaveCompletion { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public IReadOnlyList<IProjectStorageProvider> Providers => Array.Empty<IProjectStorageProvider>();
+            public string BuildOpenFilter() => string.Empty;
+            public string BuildSaveFilter() => string.Empty;
+            public IProjectStorageProvider? ResolveForSave(string filePath, bool forceEncrypted = false) => null;
+            public IProjectStorageProvider? ResolveForLoad(string filePath) => null;
+            public bool RequiresPasswordForSave(string filePath, bool forceEncrypted = false) => true;
+            public bool RequiresPasswordForLoad(string filePath) => true;
+
+            public OperationResult Save(AppData data, string filePath, string? password = null, bool forceEncrypted = false)
+            {
+                SaveStarted.TrySetResult(true);
+                return AllowSaveCompletion.Task.GetAwaiter().GetResult();
+            }
+
+            public OperationResult<AppData> Load(string filePath, string? password = null)
+                => OperationResult<AppData>.Fail("Not implemented.");
         }
     }
 }

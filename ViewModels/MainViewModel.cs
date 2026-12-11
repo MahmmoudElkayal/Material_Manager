@@ -9,7 +9,7 @@ using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager.ViewModels
 {
-    public sealed class MainViewModel : ObservableObject
+    public sealed class MainViewModel : ObservableObject, IDisposable
     {
         public static readonly TimeSpan DefaultIdleLockTimeout = TimeSpan.FromMinutes(15);
 
@@ -46,6 +46,7 @@ namespace ConstructionMaterialManager.ViewModels
         private bool _showAllTimeSpend;
         private bool _isBusy;
         private bool _isLocking;
+        private bool _disposed;
 
         private int _catalogCount;
         private int _ordersCount;
@@ -103,7 +104,7 @@ namespace ConstructionMaterialManager.ViewModels
 
             _lastActivityUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
-            _sessionContext.SessionChanged += (_, _) => RefreshSessionState();
+            _sessionContext.SessionChanged += OnSessionChanged;
 
             RefreshSessionState();
             RefreshDashboard();
@@ -311,6 +312,9 @@ namespace ConstructionMaterialManager.ViewModels
 
         public bool HandleWindowClosing()
         {
+            if (IsBusy)
+                return false;
+
             if (!IsDirty)
                 return true;
 
@@ -518,6 +522,7 @@ namespace ConstructionMaterialManager.ViewModels
 
             IsDirty = true;
             RefreshDashboard();
+            ValidateAddForm();
             _auditWriter.Log(
                 _sessionContext.CurrentUsername,
                 "MATERIAL_UPDATED",
@@ -549,6 +554,7 @@ namespace ConstructionMaterialManager.ViewModels
                 _auditWriter.Log(_sessionContext.CurrentUsername, "MATERIAL_DELETED", material.Name);
                 IsDirty = true;
                 RefreshDashboard();
+                ValidateAddForm();
             }
         }
 
@@ -776,6 +782,7 @@ namespace ConstructionMaterialManager.ViewModels
             IsDirty = false;
 
             RefreshDashboard();
+            ValidateAddForm();
             _auditWriter.Log(
                 _sessionContext.CurrentUsername,
                 "DATA_LOADED",
@@ -948,6 +955,20 @@ namespace ConstructionMaterialManager.ViewModels
                     CreatedBy = o.CreatedBy
                 }).ToList()
             };
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _sessionContext.SessionChanged -= OnSessionChanged;
+        }
+
+        private void OnSessionChanged(object? sender, EventArgs e)
+        {
+            RefreshSessionState();
         }
 
         private static List<Material> CreateDefaultCatalog()

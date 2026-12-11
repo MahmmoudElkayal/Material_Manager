@@ -498,6 +498,23 @@ namespace ConstructionMaterialManager.Tests
             Assert.False(audit2.VerifyIntegrity().IsValid);
         }
 
+        [Fact]
+        public void AuditLog_CorruptTail_SubsequentAppendsChainAfterRecoveryEntry()
+        {
+            var audit1 = new AuditService(_auditPath);
+            audit1.Log("admin", "LOGIN_SUCCESS", "admin");
+            File.AppendAllText(_auditPath, "{corrupt json tail\n");
+
+            var audit2 = new AuditService(_auditPath);
+            audit2.Log("admin", "MATERIAL_ADDED", "Cement");
+            audit2.Log("admin", "DATA_SAVED", "data.json");
+
+            IReadOnlyList<AuditEntry> entries = audit2.GetEntries();
+            Assert.Equal(3, entries.Count);
+            Assert.Equal("CORRUPT_TAIL", entries[1].PreviousHash);
+            Assert.Equal(entries[1].EntryHash, entries[2].PreviousHash);
+        }
+
         private AuthService NewAuth()
         {
             return new AuthService(_usersPath, _protector, new AuditService(_auditPath));

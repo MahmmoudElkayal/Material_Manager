@@ -105,6 +105,7 @@ namespace ConstructionMaterialManager.Security
 
                     _lastSequence = entry.Sequence;
                     _lastHash = entry.EntryHash;
+                    _chainCorrupted = false;
                 }
                 catch (Exception ex)
                 {

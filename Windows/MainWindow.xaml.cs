@@ -70,6 +70,7 @@ namespace ConstructionMaterialManager.Windows
             _idleTimer.Tick -= IdleTimer_Tick;
             InputManager.Current.PreProcessInput -= OnPreProcessInput;
             _viewModel.CloseRequested -= ViewModel_CloseRequested;
+            _viewModel.Dispose();
         }
     }
 }

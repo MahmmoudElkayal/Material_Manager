@@ -31,7 +31,7 @@ namespace ConstructionMaterialManager.Services.Export
             if (string.IsNullOrWhiteSpace(filePath))
                 return null;
 
-            string ext = Path.GetExtension(filePath);
+            string ext = Path.GetExtension(filePath.Trim());
             return _exporters.FirstOrDefault(e =>
                 string.Equals(e.Extension, ext, StringComparison.OrdinalIgnoreCase));
         }
@@ -42,7 +42,7 @@ namespace ConstructionMaterialManager.Services.Export
             if (exporter is null)
                 return OperationResult.Fail("Unsupported export format.");
 
-            return exporter.Export(orders, filePath, exportedBy);
+            return exporter.Export(orders, filePath.Trim(), exportedBy);
         }
     }
 }

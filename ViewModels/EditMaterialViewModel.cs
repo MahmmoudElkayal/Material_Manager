@@ -9,11 +9,11 @@ namespace ConstructionMaterialManager.ViewModels
 {
     public sealed class EditMaterialViewModel : ObservableObject
     {
-        private static readonly IReadOnlyList<string> s_categories =
-            new[] { "Concrete", "Steel", "Paint", "Tiles", "General" };
+        private static readonly string[] s_categories =
+            { "Concrete", "Steel", "Paint", "Tiles", "General" };
 
-        private static readonly IReadOnlyList<string> s_units =
-            new[] { "Ton", "kg", "m³", "m²", "Liter", "Piece" };
+        private static readonly string[] s_units =
+            { "Ton", "kg", "m³", "m²", "Liter", "Piece" };
 
         private readonly Material _originalMaterial;
         private readonly IReadOnlyList<Material> _catalog;
@@ -42,10 +42,10 @@ namespace ConstructionMaterialManager.ViewModels
             _validationService = validationService ?? new DefaultDataValidationService();
 
             _name = originalMaterial.Name;
-            _selectedCategory = Array.IndexOf((string[])s_categories, originalMaterial.Category) >= 0
+            _selectedCategory = Array.IndexOf(s_categories, originalMaterial.Category) >= 0
                 ? originalMaterial.Category
                 : "General";
-            _selectedUnit = Array.IndexOf((string[])s_units, originalMaterial.Unit) >= 0
+            _selectedUnit = Array.IndexOf(s_units, originalMaterial.Unit) >= 0
                 ? originalMaterial.Unit
                 : "Ton";
             _priceText = originalMaterial.UnitPrice.ToString(CultureInfo.InvariantCulture);

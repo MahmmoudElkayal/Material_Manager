@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using ConstructionMaterialManager.ViewModels;
@@ -16,6 +17,7 @@ namespace ConstructionMaterialManager.Windows
 
             InitializeComponent();
 
+            Closing += LoginWindow_Closing;
             SourceInitialized += (_, _) => ShowInTaskbar = Owner is null;
             Loaded += (_, _) =>
             {
@@ -47,7 +49,14 @@ namespace ConstructionMaterialManager.Windows
 
             PasswordInput.Clear();
             ConfirmInput.Clear();
-            DialogResult = true;
+            if (IsLoaded)
+                DialogResult = true;
+        }
+
+        private void LoginWindow_Closing(object? sender, CancelEventArgs e)
+        {
+            if (_viewModel.IsBusy)
+                e.Cancel = true;
         }
 
         private void PasswordInput_KeyDown(object sender, KeyEventArgs e)

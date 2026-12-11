@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using ConstructionMaterialManager.ViewModels;
@@ -15,6 +16,7 @@ namespace ConstructionMaterialManager.Windows
             DataContext = _viewModel;
 
             InitializeComponent();
+            Closing += ChangePasswordWindow_Closing;
             Loaded += (_, _) => CurrentPasswordInput.Focus();
         }
 
@@ -36,7 +38,14 @@ namespace ConstructionMaterialManager.Windows
             CurrentPasswordInput.Clear();
             NewPasswordInput.Clear();
             ConfirmPasswordInput.Clear();
-            DialogResult = true;
+            if (IsLoaded)
+                DialogResult = true;
+        }
+
+        private void ChangePasswordWindow_Closing(object? sender, CancelEventArgs e)
+        {
+            if (_viewModel.IsBusy)
+                e.Cancel = true;
         }
 
         private void PasswordInput_KeyDown(object sender, KeyEventArgs e)

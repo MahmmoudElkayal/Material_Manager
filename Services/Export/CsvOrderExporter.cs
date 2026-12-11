@@ -14,6 +14,7 @@ namespace ConstructionMaterialManager.Services.Export
     /// </summary>
     public sealed class CsvOrderExporter : IOrderExporter
     {
+        private static readonly char[] s_csvCharsRequiringQuotes = { ',', '"', '\'', '\r', '\n' };
         private readonly IDataValidationService _validationService;
 
         public CsvOrderExporter(IDataValidationService? validationService = null)
@@ -115,7 +116,7 @@ namespace ConstructionMaterialManager.Services.Export
                 }
             }
 
-            if (cleaned.IndexOfAny(new[] { ',', '"', '\'' }) >= 0)
+            if (cleaned.IndexOfAny(s_csvCharsRequiringQuotes) >= 0)
             {
                 return "\"" + cleaned.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
             }

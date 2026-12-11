@@ -173,6 +173,43 @@ namespace ConstructionMaterialManager.Tests
             Assert.Equal(".xml", extended.ResolveForSave("test.xml")?.Extension);
         }
 
+        [Fact]
+        public void ProjectStorageCoordinator_ResolveForSave_PreservesEncryptionForExistingEncryptedJsonFile()
+        {
+            string encryptedJsonPath = Path.Combine(_directory, "secret-project.json");
+            var initial = new AppData
+            {
+                Materials = { new Material { Name = "Cement", Category = "Concrete", Unit = "Ton", UnitPrice = 2500m } }
+            };
+
+            Assert.True(SecureFileService.SaveEncrypted(initial, encryptedJsonPath, "StrongPass1").Success);
+            Assert.True(SecureFileService.IsEncryptedFile(encryptedJsonPath));
+
+            var coordinator = new ProjectStorageCoordinator(new IProjectStorageProvider[]
+            {
+                new JsonProjectStorageProvider(),
+                new EncryptedProjectStorageProvider()
+            });
+
+            // Even with forceEncrypted == false and surrounding whitespace, saving back over an encrypted .json file
+            // must preserve encryption rather than overwriting as plaintext JSON.
+            string paddedPath = $"  {encryptedJsonPath}  ";
+            Assert.True(coordinator.RequiresPasswordForSave(paddedPath, forceEncrypted: false));
+
+            var updated = new AppData
+            {
+                Materials = { new Material { Name = "Rebar 12mm", Category = "Steel", Unit = "Ton", UnitPrice = 38000m } }
+            };
+            OperationResult saveResult = coordinator.Save(updated, paddedPath, "StrongPass1", forceEncrypted: false);
+            Assert.True(saveResult.Success, saveResult.ErrorMessage);
+            Assert.True(SecureFileService.IsEncryptedFile(encryptedJsonPath));
+
+            OperationResult<AppData> loadResult = coordinator.Load(paddedPath, "StrongPass1");
+            Assert.True(loadResult.Success, loadResult.ErrorMessage);
+            Assert.Single(loadResult.Data!.Materials);
+            Assert.Equal("Rebar 12mm", loadResult.Data.Materials[0].Name);
+        }
+
         // -------------------------------------------- CSV Exporter & Formula Injection
 
         [Fact]
@@ -247,6 +284,65 @@ namespace ConstructionMaterialManager.Tests
                 }
                 return null;
             }
+        }
+
+        [Fact]
+        public void CsvOrderExporter_QuotesEmbeddedNewlinesWhenValidationPreservesThem()
+        {
+            string csvPath = Path.Combine(_directory, "newline-orders.csv");
+            var exporter = new CsvOrderExporter(new RawNewlinePreservingValidationService());
+            var coordinator = new OrderExportCoordinator(new IOrderExporter[] { exporter });
+
+            Assert.NotNull(coordinator.ResolveByPath($"  {csvPath}  "));
+
+            var orders = new List<Order>
+            {
+                new()
+                {
+                    OrderNumber = 10,
+                    MaterialName = "Cement",
+                    Category = "Concrete",
+                    Quantity = 1m,
+                    Unit = "Ton",
+                    UnitPrice = 2500m,
+                    Total = 2500m,
+                    Date = new DateTime(2026, 6, 3),
+                    Status = "Pending",
+                    CreatedBy = "admin",
+                    Notes = "LineA\nLineB"
+                }
+            };
+
+            OperationResult result = coordinator.Export(orders, $"  {csvPath}  ", "admin");
+            Assert.True(result.Success, result.ErrorMessage);
+
+            string rawCsv = File.ReadAllText(csvPath, Encoding.UTF8);
+            Assert.Contains("\"LineA\nLineB\"", rawCsv);
+        }
+
+        private sealed class RawNewlinePreservingValidationService : IDataValidationService
+        {
+            private readonly DefaultDataValidationService _inner = new();
+
+            public string SanitizeText(string? input, int maxLength = DataValidationService.MaxNameLength)
+                => _inner.SanitizeText(input, maxLength);
+
+            public string SanitizeForExport(string? input) => input ?? string.Empty;
+
+            public OperationResult ValidateFilePath(string? filePath, IEnumerable<string>? allowedExtensions = null)
+                => _inner.ValidateFilePath(filePath, allowedExtensions);
+
+            public OperationResult ValidateMaterial(
+                Material? material,
+                IEnumerable<Material>? existingCatalog = null,
+                Material? excludeSelf = null)
+                => _inner.ValidateMaterial(material, existingCatalog, excludeSelf);
+
+            public OperationResult ValidateOrder(Order? order)
+                => _inner.ValidateOrder(order);
+
+            public OperationResult<AppData> ValidateAndSanitizeAppData(AppData? data)
+                => _inner.ValidateAndSanitizeAppData(data);
         }
 
         private sealed class StubXmlStorageProvider : IProjectStorageProvider

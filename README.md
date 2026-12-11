@@ -2,7 +2,7 @@
 
 A WPF desktop application for managing construction materials, calculating quantities, and tracking purchase orders. Built with .NET 8 and designed for the Egyptian construction market (prices in EGP).
 
-**Version 3.0** upgrades the codebase to a **SOLID + MVVM** architecture with full dependency inversion, segregated interfaces, pluggable storage/export providers (JSON, AES-256-GCM `.cmm`, TXT, and formula-safe CSV), hardened local security, and 242 automated xUnit tests.
+**Version 3.0** upgrades the codebase to a **SOLID + MVVM** architecture with full dependency inversion, segregated interfaces, pluggable storage/export providers (JSON, AES-256-GCM `.cmm`, TXT, and formula-safe CSV), hardened local security, and 248 automated xUnit tests.
 
 ## Features
 
@@ -103,7 +103,7 @@ Or open `MaterialManager.sln` in Visual Studio 2022+ and press F5.
 ### Test
 
 ```bash
-# Run the full xUnit suite (242 tests)
+# Run the full xUnit suite (248 tests)
 dotnet test MaterialManager.sln --verbosity normal
 ```
 
@@ -132,7 +132,7 @@ MaterialManager/
 ├── Helpers/                                     # FileHelper (atomic JSON & TXT export)
 ├── Windows/                                     # Thin MVVM WPF Views (Main, Calculator, Orders, Auth/Security dialogs)
 └── Tests/
-    └── ConstructionMaterialManager.Tests/       # 242 unit, security, SOLID & headless ViewModel tests
+    └── ConstructionMaterialManager.Tests/       # 248 unit, security, SOLID & headless ViewModel tests
 ```
 
 ## License

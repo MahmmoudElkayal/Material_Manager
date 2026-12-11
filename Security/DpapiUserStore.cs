@@ -50,118 +50,135 @@ namespace ConstructionMaterialManager.Security
         {
             bool corrupted = false;
 
-            OperationResult<List<UserAccount>> result = ExecuteWithStoreLock(() =>
+            try
             {
-                try
+                OperationResult<List<UserAccount>> result = ExecuteWithStoreLock(() =>
                 {
-                    if (!File.Exists(_storageFilePath))
-                    {
-                        return OperationResult<List<UserAccount>>.Ok(new List<UserAccount>());
-                    }
-
-                    var fileInfo = new FileInfo(_storageFilePath);
-                    if (fileInfo.Length == 0 || fileInfo.Length > FileHelper.MaxJsonFileSizeBytes)
-                    {
-                        _logger.LogInfo(
-                            "DpapiUserStore.Load",
-                            $"User store at '{_storageFilePath}' has invalid size ({fileInfo.Length} bytes). Failing closed.");
-                        corrupted = true;
-                        return OperationResult<List<UserAccount>>.Fail(DefaultStoreCorruptedMessage);
-                    }
-
-                    byte[] protectedBytes = File.ReadAllBytes(_storageFilePath);
-                    byte[] plaintext = _protector.Unprotect(protectedBytes);
-
                     try
                     {
-                        string json = Encoding.UTF8.GetString(plaintext);
-                        UserStoreEnvelope? store = JsonSerializer.Deserialize<UserStoreEnvelope>(json, s_jsonOptions);
-
-                        if (store is null || store.Users is null)
+                        if (!File.Exists(_storageFilePath))
                         {
+                            return OperationResult<List<UserAccount>>.Ok(new List<UserAccount>());
+                        }
+
+                        var fileInfo = new FileInfo(_storageFilePath);
+                        if (fileInfo.Length == 0 || fileInfo.Length > FileHelper.MaxJsonFileSizeBytes)
+                        {
+                            _logger.LogInfo(
+                                "DpapiUserStore.Load",
+                                $"User store at '{_storageFilePath}' has invalid size ({fileInfo.Length} bytes). Failing closed.");
                             corrupted = true;
                             return OperationResult<List<UserAccount>>.Fail(DefaultStoreCorruptedMessage);
                         }
 
-                        var loaded = new List<UserAccount>(store.Users.Count);
-                        foreach (UserAccount? user in store.Users)
+                        byte[] protectedBytes = File.ReadAllBytes(_storageFilePath);
+                        byte[] plaintext = _protector.Unprotect(protectedBytes);
+
+                        try
                         {
-                            if (user is not null && !string.IsNullOrWhiteSpace(user.Username))
+                            string json = Encoding.UTF8.GetString(plaintext);
+                            UserStoreEnvelope? store = JsonSerializer.Deserialize<UserStoreEnvelope>(json, s_jsonOptions);
+
+                            if (store is null || store.Users is null)
                             {
-                                loaded.Add(user);
+                                corrupted = true;
+                                return OperationResult<List<UserAccount>>.Fail(DefaultStoreCorruptedMessage);
                             }
+
+                            var loaded = new List<UserAccount>(store.Users.Count);
+                            foreach (UserAccount? user in store.Users)
+                            {
+                                if (user is not null && !string.IsNullOrWhiteSpace(user.Username))
+                                {
+                                    loaded.Add(user);
+                                }
+                            }
+
+                            return OperationResult<List<UserAccount>>.Ok(loaded);
                         }
-
-                        return OperationResult<List<UserAccount>>.Ok(loaded);
+                        finally
+                        {
+                            CryptographicOperations.ZeroMemory(plaintext);
+                        }
                     }
-                    finally
+                    catch (Exception ex)
                     {
-                        CryptographicOperations.ZeroMemory(plaintext);
+                        _logger.LogError("DpapiUserStore.Load", ex);
+                        corrupted = true;
+                        return OperationResult<List<UserAccount>>.Fail(DefaultStoreCorruptedMessage);
                     }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError("DpapiUserStore.Load", ex);
-                    corrupted = true;
-                    return OperationResult<List<UserAccount>>.Fail(DefaultStoreCorruptedMessage);
-                }
-            });
+                });
 
-            storeCorrupted = corrupted;
-            return result;
+                storeCorrupted = corrupted;
+                return result;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("DpapiUserStore.Load", ex);
+                storeCorrupted = true;
+                return OperationResult<List<UserAccount>>.Fail(DefaultStoreCorruptedMessage);
+            }
         }
 
         public OperationResult Save(IReadOnlyList<UserAccount> users)
         {
             ArgumentNullException.ThrowIfNull(users);
 
-            return ExecuteWithStoreLock(() =>
+            try
             {
-                string? tempPath = null;
-                try
+                return ExecuteWithStoreLock(() =>
                 {
-                    string? directory = Path.GetDirectoryName(_storageFilePath);
-                    if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-                    {
-                        AppPaths.EnsureSecureDirectory(directory);
-                    }
-
-                    var store = new UserStoreEnvelope();
-                    store.Users.AddRange(users);
-
-                    string json = JsonSerializer.Serialize(store, s_jsonOptions);
-                    byte[] plaintext = Encoding.UTF8.GetBytes(json);
-
-                    byte[] protectedBytes;
+                    string? tempPath = null;
                     try
                     {
-                        protectedBytes = _protector.Protect(plaintext);
+                        string? directory = Path.GetDirectoryName(_storageFilePath);
+                        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                        {
+                            AppPaths.EnsureSecureDirectory(directory);
+                        }
+
+                        var store = new UserStoreEnvelope();
+                        store.Users.AddRange(users);
+
+                        string json = JsonSerializer.Serialize(store, s_jsonOptions);
+                        byte[] plaintext = Encoding.UTF8.GetBytes(json);
+
+                        byte[] protectedBytes;
+                        try
+                        {
+                            protectedBytes = _protector.Protect(plaintext);
+                        }
+                        finally
+                        {
+                            CryptographicOperations.ZeroMemory(plaintext);
+                        }
+
+                        tempPath = _storageFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        File.WriteAllBytes(tempPath, protectedBytes);
+                        File.Move(tempPath, _storageFilePath, overwrite: true);
+                        tempPath = null;
+
+                        return OperationResult.Ok();
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError("DpapiUserStore.Save", ex);
+                        return OperationResult.Fail($"Could not save user data: {ex.Message}");
                     }
                     finally
                     {
-                        CryptographicOperations.ZeroMemory(plaintext);
+                        if (tempPath is not null)
+                        {
+                            TryDelete(tempPath);
+                        }
                     }
-
-                    tempPath = _storageFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    File.WriteAllBytes(tempPath, protectedBytes);
-                    File.Move(tempPath, _storageFilePath, overwrite: true);
-                    tempPath = null;
-
-                    return OperationResult.Ok();
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError("DpapiUserStore.Save", ex);
-                    return OperationResult.Fail($"Could not save user data: {ex.Message}");
-                }
-                finally
-                {
-                    if (tempPath is not null)
-                    {
-                        TryDelete(tempPath);
-                    }
-                }
-            });
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("DpapiUserStore.Save", ex);
+                return OperationResult.Fail($"Could not save user data: {ex.Message}");
+            }
         }
 
         private T ExecuteWithStoreLock<T>(Func<T> action)

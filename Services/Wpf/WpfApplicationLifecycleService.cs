@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Windows;
 using ConstructionMaterialManager.Abstractions;
 
@@ -9,6 +10,16 @@ namespace ConstructionMaterialManager.Services.Wpf
         {
             if (Application.Current?.MainWindow is Window main)
             {
+                // Close any active owned modal dialogs before hiding MainWindow so idle auto-lock
+                // never leaves an unauthenticated or prior user's dialog on the call stack.
+                foreach (Window owned in main.OwnedWindows.Cast<Window>().ToArray())
+                {
+                    if (owned.IsVisible)
+                    {
+                        owned.Close();
+                    }
+                }
+
                 main.Hide();
             }
         }

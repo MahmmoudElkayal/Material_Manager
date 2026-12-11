@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using ConstructionMaterialManager.ViewModels;
@@ -16,6 +17,7 @@ namespace ConstructionMaterialManager.Windows
 
             InitializeComponent();
 
+            Closing += UserManagementWindow_Closing;
             Loaded += (_, _) =>
             {
                 if (_viewModel.CanCreateUser)
@@ -41,6 +43,12 @@ namespace ConstructionMaterialManager.Windows
                 e.Handled = true;
                 CreateUser_Click(sender, e);
             }
+        }
+
+        private void UserManagementWindow_Closing(object? sender, CancelEventArgs e)
+        {
+            if (_viewModel.IsBusy)
+                e.Cancel = true;
         }
 
         private void Close_Click(object sender, RoutedEventArgs e)

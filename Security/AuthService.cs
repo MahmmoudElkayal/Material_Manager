@@ -186,11 +186,14 @@ namespace ConstructionMaterialManager.Security
 
             if (user is null)
             {
-                _ = _passwordHasher.VerifyPassword(
-                    string.IsNullOrEmpty(password) ? "TimingSafeFallback!1" : password,
-                    s_dummyPbkdf2.Hash,
-                    s_dummyPbkdf2.Salt,
-                    s_dummyPbkdf2.Iterations);
+                if (!string.IsNullOrEmpty(password))
+                {
+                    _ = _passwordHasher.VerifyPassword(
+                        password,
+                        s_dummyPbkdf2.Hash,
+                        s_dummyPbkdf2.Salt,
+                        s_dummyPbkdf2.Iterations);
+                }
                 AuditFor(username, "LOGIN_FAILED", "Unknown username.");
                 return OperationResult<UserAccount>.Fail("Invalid username or password.");
             }
