@@ -130,12 +130,16 @@ namespace ConstructionMaterialManager.Tests
             string plainJson = Path.Combine(_directory, "plain.json");
             File.WriteAllText(plainJson, "{\"SchemaVersion\":1,\"Materials\":[],\"Orders\":[]}");
 
-            string markedJson = Path.Combine(_directory, "marked.json");
-            File.WriteAllText(markedJson, "{\"Format\":\"CMM-ENC-V1\",\"Kdf\":\"PBKDF2-SHA256\"}");
+            string markedV1Json = Path.Combine(_directory, "marked_v1.json");
+            File.WriteAllText(markedV1Json, "{\"Format\":\"CMM-ENC-V1\",\"Kdf\":\"PBKDF2-SHA256\"}");
+
+            string markedV2Json = Path.Combine(_directory, "marked_v2.json");
+            File.WriteAllText(markedV2Json, "{\"Format\":\"CMM-ENC-V2\",\"Kdf\":\"PBKDF2-SHA256\"}");
 
             Assert.True(SecureFileService.IsEncryptedFile(
                 Path.Combine(_directory, "not-yet-created.cmm")));
-            Assert.True(SecureFileService.IsEncryptedFile(markedJson));
+            Assert.True(SecureFileService.IsEncryptedFile(markedV1Json));
+            Assert.True(SecureFileService.IsEncryptedFile(markedV2Json));
             Assert.False(SecureFileService.IsEncryptedFile(plainJson));
             Assert.False(SecureFileService.IsEncryptedFile(null));
         }

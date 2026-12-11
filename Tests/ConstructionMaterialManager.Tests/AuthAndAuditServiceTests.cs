@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Security;
@@ -398,6 +400,102 @@ namespace ConstructionMaterialManager.Tests
             Assert.DoesNotContain("\n", entries[0].Details);
             Assert.DoesNotContain("\r", entries[0].Details);
             Assert.True(audit.VerifyIntegrity().IsValid);
+        }
+
+        [Fact]
+        public void Login_LockoutExpiresAfterDurationAndResetsAttempts()
+        {
+            var clock = new FakeTimeProvider();
+            var auth = new AuthService(_usersPath, _protector, new AuditService(_auditPath, timeProvider: clock), clock);
+            Assert.True(auth.CreateInitialAdmin(AdminName, AdminPassword).Success);
+            Assert.True(auth.CreateUser(StandardName, StandardPassword, UserRole.User).Success);
+
+            for (int i = 0; i < AuthService.MaxFailedAttempts; i++)
+            {
+                Assert.False(auth.Login(StandardName, "Wrong123!").Success);
+            }
+
+            // Still locked at +4m 59s.
+            clock.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(59));
+            OperationResult<UserAccount> stillLocked = auth.Login(StandardName, StandardPassword);
+            Assert.False(stillLocked.Success);
+            Assert.Contains("locked", stillLocked.ErrorMessage);
+
+            // Unlocked after full 5-minute window expires; failed counter resets cleanly.
+            clock.Advance(TimeSpan.FromSeconds(2));
+            OperationResult<UserAccount> unlocked = auth.Login(StandardName, StandardPassword);
+            Assert.True(unlocked.Success, unlocked.ErrorMessage);
+            Assert.Equal(0, unlocked.Data!.FailedLoginAttempts);
+            Assert.Null(unlocked.Data.LockoutUntilUtc);
+        }
+
+        [Fact]
+        public void AuthService_FailsClosedWhenUserStoreIsCorruptedOrEmpty()
+        {
+            File.WriteAllBytes(_usersPath, new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02 });
+            var corruptedAuth = new AuthService(_usersPath, new DpapiDataProtector());
+
+            Assert.True(corruptedAuth.IsStoreCorrupted);
+            Assert.False(corruptedAuth.HasAnyUsers);
+            Assert.False(corruptedAuth.CreateInitialAdmin(AdminName, AdminPassword).Success);
+            Assert.False(corruptedAuth.Login(AdminName, AdminPassword).Success);
+
+            File.WriteAllBytes(_usersPath, Array.Empty<byte>());
+            var emptyAuth = new AuthService(_usersPath, new DpapiDataProtector());
+
+            Assert.True(emptyAuth.IsStoreCorrupted);
+            Assert.False(emptyAuth.CreateInitialAdmin(AdminName, AdminPassword).Success);
+        }
+
+        [Fact]
+        public void AuditLog_RejectsUnkeyedSha256RecomputationAndMissingKeyFile()
+        {
+            var audit = new AuditService(_auditPath);
+            audit.Log("admin", "LOGIN_SUCCESS", "admin");
+            audit.Log("admin", "MATERIAL_ADDED", "Cement");
+
+            string[] lines = File.ReadAllLines(_auditPath);
+            var tampered = new List<string>();
+            string prevHash = "GENESIS";
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                AuditEntry entry = JsonSerializer.Deserialize<AuditEntry>(lines[i])!;
+                if (i == 1)
+                    entry.Target = "ForgedMaterial";
+                entry.PreviousHash = prevHash;
+                string payload =
+                    $"{entry.Sequence}|{entry.TimestampUtc:O}|{entry.Username}|{entry.Action}|{entry.Target}|{entry.Details}|{entry.PreviousHash}";
+                entry.EntryHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+                prevHash = entry.EntryHash;
+                tampered.Add(JsonSerializer.Serialize(entry));
+            }
+
+            File.WriteAllLines(_auditPath, tampered);
+            AuditVerificationResult forgedResult = new AuditService(_auditPath).VerifyIntegrity();
+            Assert.False(forgedResult.IsValid);
+
+            File.Delete(_auditPath + ".key");
+            AuditVerificationResult missingKeyResult = new AuditService(_auditPath).VerifyIntegrity();
+            Assert.False(missingKeyResult.IsValid);
+            Assert.Contains("key", missingKeyResult.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void AuditLog_CorruptedTailDoesNotResetToGenesis()
+        {
+            var audit1 = new AuditService(_auditPath);
+            audit1.Log("admin", "LOGIN_SUCCESS", "admin");
+            File.AppendAllText(_auditPath, "{corrupt json tail\n");
+
+            var audit2 = new AuditService(_auditPath);
+            audit2.Log("admin", "DATA_SAVED", "data.json");
+
+            IReadOnlyList<AuditEntry> entries = audit2.GetEntries();
+            Assert.Equal(2, entries.Count);
+            Assert.Equal(3L, entries[1].Sequence);
+            Assert.NotEqual("GENESIS", entries[1].PreviousHash);
+            Assert.False(audit2.VerifyIntegrity().IsValid);
         }
 
         private AuthService NewAuth()

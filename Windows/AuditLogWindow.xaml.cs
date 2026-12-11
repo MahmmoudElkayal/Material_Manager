@@ -13,12 +13,12 @@ namespace ConstructionMaterialManager.Windows
     /// </summary>
     public partial class AuditLogWindow : Window
     {
-        private static readonly SolidColorBrush VerifiedBackground = new SolidColorBrush(Color.FromRgb(0xE8, 0xF5, 0xE9));
-        private static readonly SolidColorBrush VerifiedBorder = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
-        private static readonly SolidColorBrush VerifiedTextColor = new SolidColorBrush(Color.FromRgb(0x1B, 0x5E, 0x20));
-        private static readonly SolidColorBrush TamperedBackground = new SolidColorBrush(Color.FromRgb(0xFF, 0xEB, 0xEE));
-        private static readonly SolidColorBrush TamperedBorder = new SolidColorBrush(Color.FromRgb(0xE5, 0x73, 0x73));
-        private static readonly SolidColorBrush TamperedTextColor = new SolidColorBrush(Color.FromRgb(0xB7, 0x1C, 0x1C));
+        private static readonly SolidColorBrush VerifiedBackground = CreateFrozenBrush(0xE8, 0xF5, 0xE9);
+        private static readonly SolidColorBrush VerifiedBorder = CreateFrozenBrush(0x81, 0xC7, 0x84);
+        private static readonly SolidColorBrush VerifiedTextColor = CreateFrozenBrush(0x1B, 0x5E, 0x20);
+        private static readonly SolidColorBrush TamperedBackground = CreateFrozenBrush(0xFF, 0xEB, 0xEE);
+        private static readonly SolidColorBrush TamperedBorder = CreateFrozenBrush(0xE5, 0x73, 0x73);
+        private static readonly SolidColorBrush TamperedTextColor = CreateFrozenBrush(0xB7, 0x1C, 0x1C);
 
         private readonly AuditService _auditService;
 
@@ -59,6 +59,13 @@ namespace ConstructionMaterialManager.Windows
         private void Refresh_Click(object sender, RoutedEventArgs e)
         {
             LoadAudit();
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
         }
 
         private void Close_Click(object sender, RoutedEventArgs e)

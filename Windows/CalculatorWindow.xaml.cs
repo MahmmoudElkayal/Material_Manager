@@ -690,7 +690,13 @@ namespace ConstructionMaterialManager.Windows
 
         private static Brush CreateBrush(string hex)
         {
-            return (Brush)new BrushConverter().ConvertFromString(hex)!;
+            var brush = (Brush)new BrushConverter().ConvertFromString(hex)!;
+            if (brush.CanFreeze)
+            {
+                brush.Freeze();
+            }
+
+            return brush;
         }
 
         private void SetBorderValid(TextBox? textBox, bool valid, string errorMessage = "")

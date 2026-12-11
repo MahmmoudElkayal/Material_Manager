@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using ConstructionMaterialManager.Security;
 using ConstructionMaterialManager.Services;
 using Xunit;
@@ -242,7 +244,7 @@ namespace ConstructionMaterialManager.Tests
                 "Payload", "Correct1!Pass", TestIterations);
 
             EncryptedEnvelope badFormat = Clone(envelope);
-            badFormat.Format = "CMM-ENC-V2";
+            badFormat.Format = "CMM-ENC-V99";
 
             EncryptedEnvelope badKdf = Clone(envelope);
             badKdf.Kdf = "SCRYPT";
@@ -256,6 +258,59 @@ namespace ConstructionMaterialManager.Tests
             Assert.Contains("format", formatResult.ErrorMessage);
             Assert.False(kdfResult.Success);
             Assert.Contains("key derivation", kdfResult.ErrorMessage);
+        }
+
+        [Fact]
+        public void DecryptString_DetectsDowngradeOrHeaderTamperingInV2()
+        {
+            const string password = "Correct1!Pass";
+            EncryptedEnvelope envelope = EncryptionService.EncryptString(
+                "Sensitive header-bound data", password, TestIterations);
+
+            EncryptedEnvelope downgraded = Clone(envelope);
+            downgraded.Format = EncryptionService.LegacyFormatV1;
+
+            OperationResult<string> downgradeResult = EncryptionService.DecryptString(
+                downgraded, password);
+
+            Assert.False(downgradeResult.Success);
+            Assert.Contains("Decryption failed", downgradeResult.ErrorMessage);
+        }
+
+        [Fact]
+        public void DecryptString_SupportsLegacyV1EnvelopeBackwardCompatibly()
+        {
+            const string plaintext = "Legacy V1 project payload";
+            const string password = "Legacy1!Pass";
+
+            byte[] salt = RandomNumberGenerator.GetBytes(EncryptionService.SaltSizeBytes);
+            byte[] nonce = RandomNumberGenerator.GetBytes(EncryptionService.NonceSizeBytes);
+            byte[] tag = new byte[EncryptionService.TagSizeBytes];
+            byte[] key = Rfc2898DeriveBytes.Pbkdf2(
+                password, salt, TestIterations, HashAlgorithmName.SHA256, EncryptionService.KeySizeBytes);
+            byte[] ptBytes = Encoding.UTF8.GetBytes(plaintext);
+            byte[] ctBytes = new byte[ptBytes.Length];
+
+            using (var aes = new AesGcm(key, EncryptionService.TagSizeBytes))
+            {
+                aes.Encrypt(nonce, ptBytes, ctBytes, tag, Encoding.UTF8.GetBytes(EncryptionService.LegacyFormatV1));
+            }
+
+            var v1Envelope = new EncryptedEnvelope
+            {
+                Format = EncryptionService.LegacyFormatV1,
+                Kdf = EncryptionService.ExpectedKdf,
+                Iterations = TestIterations,
+                Salt = Convert.ToBase64String(salt),
+                Nonce = Convert.ToBase64String(nonce),
+                Tag = Convert.ToBase64String(tag),
+                Ciphertext = Convert.ToBase64String(ctBytes)
+            };
+
+            OperationResult<string> result = EncryptionService.DecryptString(v1Envelope, password);
+
+            Assert.True(result.Success, result.ErrorMessage);
+            Assert.Equal(plaintext, result.Data);
         }
 
         [Fact]

@@ -7,10 +7,12 @@ using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace ConstructionMaterialManager.Windows
 {
@@ -23,15 +25,21 @@ namespace ConstructionMaterialManager.Windows
 
         private static readonly Brush NeutralBorderBrush = CreateBrush("#BDBDBD");
 
+        private static readonly TimeSpan IdleLockTimeout = TimeSpan.FromMinutes(15);
+
         private readonly AuthService _authService;
         private readonly AuditService _auditService;
         private readonly List<Material> _materials;
         private readonly List<Order> _orders;
+        private readonly DispatcherTimer _idleTimer;
 
         private string? _lastSavedPath;
         private DateTime? _lastSavedTime;
+        private DateTime _lastActivityUtc;
         private bool _isDirty;
         private bool _showAllTimeSpend;
+        private bool _isBusy;
+        private bool _isLocking;
 
         #endregion
 
@@ -53,6 +61,13 @@ namespace ConstructionMaterialManager.Windows
             ApplyRolePermissions();
             RefreshAll();
             UpdateWindowTitle();
+
+            _lastActivityUtc = DateTime.UtcNow;
+            InputManager.Current.PreProcessInput += OnPreProcessInput;
+            _idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            _idleTimer.Tick += IdleTimer_Tick;
+            _idleTimer.Start();
+            Closed += MainWindow_Closed;
         }
 
         #endregion
@@ -410,10 +425,29 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
+            var referencedOrders = _orders.Count(o =>
+                string.Equals(o.MaterialName, material.Name, StringComparison.OrdinalIgnoreCase));
+
             var dialog = new EditMaterialWindow(material, _materials) { Owner = this };
             if (dialog.ShowDialog() == true && dialog.UpdatedMaterial is not null)
             {
                 var updated = dialog.UpdatedMaterial;
+                bool nameChanged = !string.Equals(material.Name, updated.Name, StringComparison.OrdinalIgnoreCase);
+
+                if (nameChanged && referencedOrders > 0)
+                {
+                    var confirmRename = MessageBox.Show(
+                        $"{referencedOrders} existing order(s) reference '{material.Name}'.\n" +
+                        $"Existing order history will retain the original name.\n\nRename anyway?",
+                        "Referenced Material",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+
+                    if (confirmRename != MessageBoxResult.Yes)
+                    {
+                        return;
+                    }
+                }
 
                 material.Name = updated.Name;
                 material.Category = updated.Category;
@@ -441,11 +475,18 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
+            int referencedOrders = _orders.Count(o =>
+                string.Equals(o.MaterialName, material.Name, StringComparison.OrdinalIgnoreCase));
+
+            string prompt = referencedOrders > 0
+                ? $"Delete '{material.Name}' from catalog?\n\nNote: {referencedOrders} existing order(s) reference this material."
+                : $"Delete '{material.Name}' from catalog?";
+
             var result = MessageBox.Show(
-                $"Delete '{material.Name}' from catalog?",
+                prompt,
                 "Confirm Delete",
                 MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
+                referencedOrders > 0 ? MessageBoxImage.Warning : MessageBoxImage.Question);
 
             if (result == MessageBoxResult.Yes)
             {
@@ -476,13 +517,6 @@ namespace ConstructionMaterialManager.Windows
         /// <summary>Opens the OrdersWindow, passing orders and services.</summary>
         private void OpenOrders_Click(object sender, RoutedEventArgs e)
         {
-            if (_orders.Count == 0)
-            {
-                MessageBox.Show("No orders have been placed yet.", "Info",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var ordersWindow = new OrdersWindow(
                 _orders, _authService, _auditService, MarkDirty)
             {
@@ -499,27 +533,29 @@ namespace ConstructionMaterialManager.Windows
 
         private void SaveCommand_CanExecute(object sender, CanExecuteRoutedEventArgs e)
         {
-            e.CanExecute = true;
+            e.CanExecute = !_isBusy;
             e.Handled = true;
         }
 
-        private void SaveCommand_Executed(object sender, ExecutedRoutedEventArgs e)
+        private async void SaveCommand_Executed(object sender, ExecutedRoutedEventArgs e)
         {
-            SaveProject();
+            await SaveProjectAsync();
         }
 
-        private void SaveAsCommand_Executed(object sender, ExecutedRoutedEventArgs e)
+        private async void SaveAsCommand_Executed(object sender, ExecutedRoutedEventArgs e)
         {
-            SaveDataAs();
+            await SaveDataAsAsync();
         }
 
-        private void LoadCommand_Executed(object sender, ExecutedRoutedEventArgs e)
+        private async void LoadCommand_Executed(object sender, ExecutedRoutedEventArgs e)
         {
-            LoadProject();
+            await LoadProjectAsync();
         }
 
-        private void SaveEncrypted_Click(object sender, RoutedEventArgs e)
+        private async void SaveEncrypted_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy) return;
+
             var saveDialog = new SaveFileDialog
             {
                 Filter = "Encrypted Project (*.cmm)|*.cmm",
@@ -532,21 +568,42 @@ namespace ConstructionMaterialManager.Windows
 
             if (saveDialog.ShowDialog() == true)
             {
-                SaveToPath(saveDialog.FileName, forceEncrypt: true);
+                await SaveToPathAsync(saveDialog.FileName, forceEncrypt: true);
             }
         }
 
-        private bool SaveProject()
+        private Task<bool> SaveProjectAsync()
         {
             if (string.IsNullOrEmpty(_lastSavedPath))
             {
-                return SaveDataAs();
+                return SaveDataAsAsync();
             }
 
-            return SaveToPath(_lastSavedPath, forceEncrypt: false);
+            return SaveToPathAsync(_lastSavedPath, forceEncrypt: false);
         }
 
-        private bool SaveDataAs()
+        private bool SaveProjectSync()
+        {
+            if (string.IsNullOrEmpty(_lastSavedPath))
+            {
+                return TryShowSaveAsDialog(out string path, out bool encrypt) &&
+                       SaveToPathSync(path, encrypt);
+            }
+
+            return SaveToPathSync(_lastSavedPath, forceEncrypt: false);
+        }
+
+        private Task<bool> SaveDataAsAsync()
+        {
+            if (!TryShowSaveAsDialog(out string path, out bool encrypt))
+            {
+                return Task.FromResult(false);
+            }
+
+            return SaveToPathAsync(path, encrypt);
+        }
+
+        private bool TryShowSaveAsDialog(out string path, out bool encrypt)
         {
             var saveDialog = new SaveFileDialog
             {
@@ -560,52 +617,132 @@ namespace ConstructionMaterialManager.Windows
 
             if (saveDialog.ShowDialog() != true)
             {
+                path = string.Empty;
+                encrypt = false;
                 return false;
             }
 
-            string extension = System.IO.Path.GetExtension(saveDialog.FileName);
-            bool encrypt = string.Equals(extension, SecureFileService.EncryptedFileExtension,
+            path = saveDialog.FileName;
+            string extension = System.IO.Path.GetExtension(path);
+            encrypt = string.Equals(extension, SecureFileService.EncryptedFileExtension,
                 StringComparison.OrdinalIgnoreCase);
-
-            return SaveToPath(saveDialog.FileName, encrypt);
+            return true;
         }
 
-        private bool SaveToPath(string path, bool forceEncrypt)
+        private async Task<bool> SaveToPathAsync(string path, bool forceEncrypt)
         {
-            var appData = new AppData { Materials = _materials, Orders = _orders };
+            if (_isBusy) return false;
+
+            var appData = CloneCurrentAppData();
+            bool encrypted = forceEncrypt || SecureFileService.IsEncryptedFile(path);
+            string? password = null;
+
+            if (encrypted && !PromptSavePassword(out password))
+            {
+                return false;
+            }
+
+            SetBusy(true);
             OperationResult result;
-
-            if (forceEncrypt || SecureFileService.IsEncryptedFile(path))
+            try
             {
-                var prompt = new PasswordPromptWindow(
-                    "Save Encrypted File",
-                    "Enter password to encrypt the project file:",
-                    requireConfirmation: true,
-                    enforcePolicy: true)
-                {
-                    Owner = this
-                };
-
-                if (prompt.ShowDialog() != true)
-                {
-                    return false;
-                }
-
-                string? password = prompt.EnteredPassword;
-                if (string.IsNullOrEmpty(password))
-                {
-                    MessageBox.Show("A password is required to encrypt the file.",
-                        "Password Required", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return false;
-                }
-
-                result = SecureFileService.SaveEncrypted(appData, path, password);
+                result = encrypted
+                    ? await Task.Run(() => SecureFileService.SaveEncrypted(appData, path, password!))
+                    : FileHelper.SaveToJson(appData, path);
             }
-            else
+            finally
             {
-                result = FileHelper.SaveToJson(appData, path);
+                SetBusy(false);
             }
 
+            return HandleSaveResult(result, path, encrypted);
+        }
+
+        private bool SaveToPathSync(string path, bool forceEncrypt)
+        {
+            var appData = CloneCurrentAppData();
+            bool encrypted = forceEncrypt || SecureFileService.IsEncryptedFile(path);
+            string? password = null;
+
+            if (encrypted && !PromptSavePassword(out password))
+            {
+                return false;
+            }
+
+            Cursor = Cursors.Wait;
+            OperationResult result;
+            try
+            {
+                result = encrypted
+                    ? SecureFileService.SaveEncrypted(appData, path, password!)
+                    : FileHelper.SaveToJson(appData, path);
+            }
+            finally
+            {
+                Cursor = null;
+            }
+
+            return HandleSaveResult(result, path, encrypted);
+        }
+
+        private AppData CloneCurrentAppData()
+        {
+            return new AppData
+            {
+                Materials = _materials.Select(m => new Material
+                {
+                    Name = m.Name,
+                    Category = m.Category,
+                    Unit = m.Unit,
+                    UnitPrice = m.UnitPrice
+                }).ToList(),
+                Orders = _orders.Select(o => new Order
+                {
+                    OrderNumber = o.OrderNumber,
+                    MaterialName = o.MaterialName,
+                    Category = o.Category,
+                    Quantity = o.Quantity,
+                    Unit = o.Unit,
+                    UnitPrice = o.UnitPrice,
+                    Total = o.Total,
+                    Date = o.Date,
+                    Status = o.Status,
+                    Notes = o.Notes,
+                    CreatedBy = o.CreatedBy
+                }).ToList()
+            };
+        }
+
+        private bool PromptSavePassword(out string? password)
+        {
+            var prompt = new PasswordPromptWindow(
+                "Save Encrypted File",
+                "Enter password to encrypt the project file:",
+                requireConfirmation: true,
+                enforcePolicy: true)
+            {
+                Owner = this
+            };
+
+            if (prompt.ShowDialog() != true)
+            {
+                password = null;
+                return false;
+            }
+
+            password = prompt.EnteredPassword;
+            if (string.IsNullOrEmpty(password))
+            {
+                MessageBox.Show("A password is required to encrypt the file.",
+                    "Password Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool HandleSaveResult(OperationResult result, string path, bool encrypted)
+        {
             if (!result.Success)
             {
                 MessageBox.Show(result.ErrorMessage, "Save Failed",
@@ -617,13 +754,40 @@ namespace ConstructionMaterialManager.Windows
             _lastSavedTime = DateTime.Now;
             _isDirty = false;
 
+            _auditService.Log(
+                CurrentUsername,
+                "DATA_SAVED",
+                System.IO.Path.GetFileName(path),
+                encrypted ? "Encrypted (.cmm)" : "JSON");
+
             UpdateWindowTitle();
             UpdateStatusBar();
             return true;
         }
 
-        private void LoadProject()
+        private async Task LoadProjectAsync()
         {
+            if (_isBusy) return;
+
+            if (_isDirty)
+            {
+                var confirmDiscard = MessageBox.Show(
+                    "You have unsaved changes. Save before loading another file?",
+                    "Unsaved Changes",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+
+                if (confirmDiscard == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (confirmDiscard == MessageBoxResult.Yes && !await SaveProjectAsync())
+                {
+                    return;
+                }
+            }
+
             var openDialog = new OpenFileDialog
             {
                 Filter = "Supported Files (*.cmm;*.json)|*.cmm;*.json|" +
@@ -637,9 +801,10 @@ namespace ConstructionMaterialManager.Windows
             }
 
             string path = openDialog.FileName;
-            OperationResult<AppData> result;
+            bool encrypted = SecureFileService.IsEncryptedFile(path);
+            string? password = null;
 
-            if (SecureFileService.IsEncryptedFile(path))
+            if (encrypted)
             {
                 var prompt = new PasswordPromptWindow(
                     "Decrypt Project File",
@@ -653,19 +818,26 @@ namespace ConstructionMaterialManager.Windows
                     return;
                 }
 
-                string? password = prompt.EnteredPassword;
+                password = prompt.EnteredPassword;
                 if (string.IsNullOrEmpty(password))
                 {
                     MessageBox.Show("A password is required to decrypt the file.",
                         "Password Required", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-
-                result = SecureFileService.LoadEncrypted(path, password);
             }
-            else
+
+            SetBusy(true);
+            OperationResult<AppData> result;
+            try
             {
-                result = FileHelper.LoadFromJson(path);
+                result = encrypted
+                    ? await Task.Run(() => SecureFileService.LoadEncrypted(path, password!))
+                    : FileHelper.LoadFromJson(path);
+            }
+            finally
+            {
+                SetBusy(false);
             }
 
             if (!result.Success || result.Data is not AppData data)
@@ -687,10 +859,18 @@ namespace ConstructionMaterialManager.Windows
 
             RefreshAll();
             UpdateWindowTitle();
-            _auditService.Log(CurrentUsername, "DATA_LOADED", System.IO.Path.GetFileName(path));
+            _auditService.Log(CurrentUsername, "DATA_LOADED", System.IO.Path.GetFileName(path),
+                encrypted ? "Encrypted (.cmm)" : "JSON");
 
             MessageBox.Show("Data loaded successfully!", "Load Complete",
                 MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _isBusy = busy;
+            Cursor = busy ? Cursors.Wait : null;
+            CommandManager.InvalidateRequerySuggested();
         }
 
         private void Exit_Click(object sender, RoutedEventArgs e)
@@ -743,48 +923,109 @@ namespace ConstructionMaterialManager.Windows
 
         private void LockSwitchUser_Click(object sender, RoutedEventArgs e)
         {
-            Application app = Application.Current;
-            const ShutdownMode normalMode = ShutdownMode.OnMainWindowClose;
+            LockCurrentSession(dueToIdle: false);
+        }
 
-            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            Hide();
-            _authService.Logout();
+        private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
+        {
+            _lastActivityUtc = DateTime.UtcNow;
+        }
 
-            var loginWindow = new LoginWindow(_authService);
-            bool signedIn = loginWindow.ShowDialog() == true && _authService.CurrentUser is not null;
-
-            if (signedIn)
+        private void IdleTimer_Tick(object? sender, EventArgs e)
+        {
+            if (_isLocking || _isBusy || !IsVisible || _authService.CurrentUser is null)
             {
-                app.ShutdownMode = normalMode;
-                ApplyRolePermissions();
-                RefreshAll();
-                UpdateWindowTitle();
-                Show();
                 return;
             }
 
-            // Login cancelled: offer to save any pending changes, then exit.
-            if (_isDirty)
+            if (DateTime.UtcNow - _lastActivityUtc >= IdleLockTimeout)
             {
-                var result = MessageBox.Show(
-                    "You have unsaved changes. Save before closing?",
-                    "Unsaved Changes",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
+                LockCurrentSession(dueToIdle: true);
+            }
+        }
 
-                if (result == MessageBoxResult.Cancel ||
-                    (result == MessageBoxResult.Yes && !SaveProject()))
+        private void MainWindow_Closed(object? sender, EventArgs e)
+        {
+            _idleTimer.Stop();
+            _idleTimer.Tick -= IdleTimer_Tick;
+            InputManager.Current.PreProcessInput -= OnPreProcessInput;
+        }
+
+        private void LockCurrentSession(bool dueToIdle)
+        {
+            if (_isLocking)
+            {
+                return;
+            }
+
+            _isLocking = true;
+            _idleTimer.Stop();
+
+            try
+            {
+                Application app = Application.Current;
+                const ShutdownMode normalMode = ShutdownMode.OnMainWindowClose;
+
+                if (dueToIdle)
                 {
-                    app.ShutdownMode = normalMode;
-                    Show();
+                    _auditService.Log(CurrentUsername, "SESSION_IDLE_LOCK", CurrentUsername,
+                        $"Locked after {IdleLockTimeout.TotalMinutes:0} minutes of inactivity");
+                }
+
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Hide();
+                _authService.Logout();
+
+                while (true)
+                {
+                    var loginWindow = new LoginWindow(_authService);
+                    bool signedIn = loginWindow.ShowDialog() == true && _authService.CurrentUser is not null;
+
+                    if (signedIn)
+                    {
+                        _lastActivityUtc = DateTime.UtcNow;
+                        app.ShutdownMode = normalMode;
+                        ApplyRolePermissions();
+                        RefreshAll();
+                        UpdateWindowTitle();
+                        Show();
+                        _idleTimer.Start();
+                        return;
+                    }
+
+                    // Never re-show MainWindow while unauthenticated.
+                    if (!_isDirty)
+                    {
+                        app.Shutdown(0);
+                        return;
+                    }
+
+                    var result = MessageBox.Show(
+                        "Sign-in was cancelled. Save unsaved changes before exiting?\n\n" +
+                        "Yes = Save & Exit\nNo = Discard & Exit\nCancel = Return to Sign In",
+                        "Unsaved Changes",
+                        MessageBoxButton.YesNoCancel,
+                        MessageBoxImage.Warning);
+
+                    if (result == MessageBoxResult.Cancel)
+                    {
+                        continue;
+                    }
+
+                    if (result == MessageBoxResult.Yes && !SaveProjectSync())
+                    {
+                        continue;
+                    }
+
+                    _isDirty = false;
+                    app.Shutdown(0);
                     return;
                 }
             }
-
-            // The user has already resolved the unsaved-changes prompt (or chose to
-            // discard); avoid prompting again when Shutdown closes the main window.
-            _isDirty = false;
-            app.Shutdown(0);
+            finally
+            {
+                _isLocking = false;
+            }
         }
 
         #endregion
@@ -807,7 +1048,7 @@ namespace ConstructionMaterialManager.Windows
 
             if (result == MessageBoxResult.Yes)
             {
-                if (!SaveProject())
+                if (!SaveProjectSync())
                 {
                     e.Cancel = true;
                 }
@@ -842,7 +1083,13 @@ namespace ConstructionMaterialManager.Windows
 
         private static Brush CreateBrush(string hex)
         {
-            return (Brush)new BrushConverter().ConvertFromString(hex)!;
+            var brush = (Brush)new BrushConverter().ConvertFromString(hex)!;
+            if (brush.CanFreeze)
+            {
+                brush.Freeze();
+            }
+
+            return brush;
         }
 
         #endregion

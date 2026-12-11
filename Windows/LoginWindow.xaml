@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Sign In" Width="440" SizeToContent="Height"
         ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
-        Background="{StaticResource LightBgBrush}" ShowInTaskbar="False">
+        Background="{StaticResource LightBgBrush}" ShowInTaskbar="True">
 
     <Window.Resources>
         <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">

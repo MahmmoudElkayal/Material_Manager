@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using ConstructionMaterialManager.Security;
@@ -8,27 +9,51 @@ namespace ConstructionMaterialManager.Windows
 {
     /// <summary>
     /// Sign-in dialog. Automatically switches to first-run administrator setup when
-    /// the supplied <see cref="AuthService"/> has no users yet.
+    /// the supplied <see cref="AuthService"/> has no users yet, and fails closed if the
+    /// local user store is corrupted.
     /// </summary>
     public partial class LoginWindow : Window
     {
         private readonly AuthService _authService;
         private readonly bool _isSetupMode;
+        private bool _isBusy;
 
         public LoginWindow(AuthService authService)
         {
             ArgumentNullException.ThrowIfNull(authService);
 
             _authService = authService;
-            _isSetupMode = !authService.HasAnyUsers;
+            _isSetupMode = !authService.IsStoreCorrupted && !authService.HasAnyUsers;
 
             InitializeComponent();
             ConfigureMode();
-            Loaded += (_, _) => UsernameBox.Focus();
+
+            SourceInitialized += (_, _) => ShowInTaskbar = Owner is null;
+            Loaded += (_, _) =>
+            {
+                if (!_authService.IsStoreCorrupted)
+                {
+                    UsernameBox.Focus();
+                }
+            };
         }
 
         private void ConfigureMode()
         {
+            if (_authService.IsStoreCorrupted)
+            {
+                Title = "Sign In Blocked";
+                HeaderTitle.Text = "User Store Error";
+                HeaderSubtitle.Text = "Authentication cannot continue safely.";
+                SubmitButton.Content = "Sign In";
+                ConfirmSection.Visibility = Visibility.Collapsed;
+                UsernameBox.IsEnabled = false;
+                PasswordInput.IsEnabled = false;
+                SubmitButton.IsEnabled = false;
+                ShowError(_authService.StoreErrorMessage);
+                return;
+            }
+
             if (_isSetupMode)
             {
                 Title = "First-Run Setup";
@@ -47,8 +72,11 @@ namespace ConstructionMaterialManager.Windows
             }
         }
 
-        private void Submit_Click(object sender, RoutedEventArgs e)
+        private async void Submit_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy || _authService.IsStoreCorrupted)
+                return;
+
             HideError();
 
             string username = UsernameBox.Text.Trim();
@@ -68,39 +96,55 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
-            if (_isSetupMode)
+            if (_isSetupMode && !string.Equals(password, ConfirmInput.Password, StringComparison.Ordinal))
             {
-                if (!string.Equals(password, ConfirmInput.Password, StringComparison.Ordinal))
-                {
-                    ShowError("Passwords do not match.");
-                    ClearPasswordFields();
-                    PasswordInput.Focus();
-                    return;
-                }
-
-                OperationResult result = _authService.CreateInitialAdmin(username, password);
-                if (!result.Success)
-                {
-                    ShowError(result.ErrorMessage);
-                    ClearPasswordFields();
-                    PasswordInput.Focus();
-                    return;
-                }
+                ShowError("Passwords do not match.");
+                ClearPasswordFields();
+                PasswordInput.Focus();
+                return;
             }
-            else
+
+            SetBusy(true);
+            OperationResult result;
+            try
             {
-                OperationResult result = _authService.Login(username, password);
-                if (!result.Success)
+                result = _isSetupMode
+                    ? await Task.Run(() => _authService.CreateInitialAdmin(username, password))
+                    : await Task.Run(() => _authService.Login(username, password));
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+
+            if (!result.Success)
+            {
+                ShowError(result.ErrorMessage);
+                if (_isSetupMode)
                 {
-                    ShowError(result.ErrorMessage);
-                    PasswordInput.Clear();
-                    PasswordInput.Focus();
-                    return;
+                    ClearPasswordFields();
                 }
+                else
+                {
+                    PasswordInput.Clear();
+                }
+                PasswordInput.Focus();
+                return;
             }
 
             ClearPasswordFields();
             DialogResult = true;
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _isBusy = busy;
+            UsernameBox.IsEnabled = !busy && !_authService.IsStoreCorrupted;
+            PasswordInput.IsEnabled = !busy && !_authService.IsStoreCorrupted;
+            ConfirmInput.IsEnabled = !busy && !_authService.IsStoreCorrupted;
+            SubmitButton.IsEnabled = !busy && !_authService.IsStoreCorrupted;
+            CancelButton.IsEnabled = !busy;
+            Cursor = busy ? Cursors.Wait : null;
         }
 
         private void PasswordInput_KeyDown(object sender, KeyEventArgs e)
@@ -114,6 +158,9 @@ namespace ConstructionMaterialManager.Windows
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy)
+                return;
+
             DialogResult = false;
         }
 

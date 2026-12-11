@@ -214,7 +214,8 @@ namespace ConstructionMaterialManager.Security
                         return false;
 
                     string header = Encoding.UTF8.GetString(buffer, 0, read);
-                    return header.Contains(EncryptionService.ExpectedFormat, StringComparison.Ordinal);
+                    return header.Contains(EncryptionService.ExpectedFormat, StringComparison.Ordinal)
+                        || header.Contains(EncryptionService.LegacyFormatV1, StringComparison.Ordinal);
                 }
             }
             catch (Exception ex)

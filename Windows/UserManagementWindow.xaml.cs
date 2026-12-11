@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Security;
@@ -16,14 +18,15 @@ namespace ConstructionMaterialManager.Windows
     /// </summary>
     public partial class UserManagementWindow : Window
     {
-        private static readonly SolidColorBrush SuccessBackground = new SolidColorBrush(Color.FromRgb(0xE8, 0xF5, 0xE9));
-        private static readonly SolidColorBrush SuccessBorder = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
-        private static readonly SolidColorBrush SuccessTextColor = new SolidColorBrush(Color.FromRgb(0x1B, 0x5E, 0x20));
-        private static readonly SolidColorBrush ErrorBackground = new SolidColorBrush(Color.FromRgb(0xFF, 0xEB, 0xEE));
-        private static readonly SolidColorBrush ErrorBorder = new SolidColorBrush(Color.FromRgb(0xE5, 0x73, 0x73));
-        private static readonly SolidColorBrush ErrorTextColor = new SolidColorBrush(Color.FromRgb(0xB7, 0x1C, 0x1C));
+        private static readonly SolidColorBrush SuccessBackground = CreateFrozenBrush(0xE8, 0xF5, 0xE9);
+        private static readonly SolidColorBrush SuccessBorder = CreateFrozenBrush(0x81, 0xC7, 0x84);
+        private static readonly SolidColorBrush SuccessTextColor = CreateFrozenBrush(0x1B, 0x5E, 0x20);
+        private static readonly SolidColorBrush ErrorBackground = CreateFrozenBrush(0xFF, 0xEB, 0xEE);
+        private static readonly SolidColorBrush ErrorBorder = CreateFrozenBrush(0xE5, 0x73, 0x73);
+        private static readonly SolidColorBrush ErrorTextColor = CreateFrozenBrush(0xB7, 0x1C, 0x1C);
 
         private readonly AuthService _authService;
+        private bool _isBusy;
 
         public UserManagementWindow(AuthService authService)
         {
@@ -87,8 +90,11 @@ namespace ConstructionMaterialManager.Windows
             UpdateActionButtons();
         }
 
-        private void CreateUser_Click(object sender, RoutedEventArgs e)
+        private async void CreateUser_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy)
+                return;
+
             string username = UsernameBox.Text.Trim();
             string password = AddPasswordBox.Password;
 
@@ -97,7 +103,16 @@ namespace ConstructionMaterialManager.Windows
                 ? UserRole.Admin
                 : UserRole.User;
 
-            OperationResult<UserAccount> result = _authService.CreateUser(username, password, role);
+            SetBusy(true);
+            OperationResult<UserAccount> result;
+            try
+            {
+                result = await Task.Run(() => _authService.CreateUser(username, password, role));
+            }
+            finally
+            {
+                SetBusy(false);
+            }
 
             if (result.Success)
             {
@@ -147,8 +162,11 @@ namespace ConstructionMaterialManager.Windows
                 selected.Username);
         }
 
-        private void ResetPassword_Click(object sender, RoutedEventArgs e)
+        private async void ResetPassword_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy)
+                return;
+
             UserAccount? selected = SelectedUser;
             if (selected is null)
                 return;
@@ -165,11 +183,21 @@ namespace ConstructionMaterialManager.Windows
             if (prompt.ShowDialog() != true)
                 return;
 
-            OperationResult result = _authService.ResetUserPassword(
-                selected.Username,
-                prompt.EnteredPassword);
+            string targetUsername = selected.Username;
+            string newPassword = prompt.EnteredPassword;
 
-            HandleResult(result, $"Password for '{selected.Username}' was reset.", selected.Username);
+            SetBusy(true);
+            OperationResult result;
+            try
+            {
+                result = await Task.Run(() => _authService.ResetUserPassword(targetUsername, newPassword));
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+
+            HandleResult(result, $"Password for '{targetUsername}' was reset.", targetUsername);
         }
 
         private void UnlockAccount_Click(object sender, RoutedEventArgs e)
@@ -214,6 +242,37 @@ namespace ConstructionMaterialManager.Windows
         private void ShowError(string message)
         {
             ShowBanner(message, ErrorBackground, ErrorBorder, ErrorTextColor);
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _isBusy = busy;
+            bool allowAdmin = !busy && _authService.IsAdmin;
+            UsernameBox.IsEnabled = allowAdmin;
+            AddPasswordBox.IsEnabled = allowAdmin;
+            RoleCombo.IsEnabled = allowAdmin;
+            CreateUserButton.IsEnabled = allowAdmin;
+            CloseButton.IsEnabled = !busy;
+            if (busy)
+            {
+                ToggleActiveButton.IsEnabled = false;
+                ToggleRoleButton.IsEnabled = false;
+                ResetPasswordButton.IsEnabled = false;
+                UnlockAccountButton.IsEnabled = false;
+            }
+            else
+            {
+                UpdateActionButtons();
+            }
+
+            Cursor = busy ? Cursors.Wait : null;
+        }
+
+        private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
         }
 
         private void ShowBanner(string message, Brush background, Brush borderBrush, Brush foreground)

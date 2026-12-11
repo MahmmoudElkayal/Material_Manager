@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using ConstructionMaterialManager.Helpers;
 using ConstructionMaterialManager.Models;
 using ConstructionMaterialManager.Services;
@@ -25,15 +26,22 @@ namespace ConstructionMaterialManager.Security
         private const int MinUsernameLength = 3;
         private const int MaxUsernameLength = 32;
         private const string AdminRequiredMessage = "Administrator privileges are required for this action.";
+        private const string DefaultStoreCorruptedMessage =
+            "The local user store could not be read or has been tampered with. Sign-in is blocked for safety.";
 
         private static readonly JsonSerializerOptions s_jsonOptions = new JsonSerializerOptions
         {
             WriteIndented = false
         };
 
+        private static readonly (string Hash, string Salt, int Iterations) s_dummyPbkdf2 =
+            PasswordHasher.HashPassword("TimingSafeDummy!1");
+
         private readonly string _storageFilePath;
         private readonly IDataProtector _protector;
         private readonly AuditService? _auditService;
+        private readonly TimeProvider _timeProvider;
+        private readonly string _storeMutexName;
         private readonly List<UserAccount> _users = new List<UserAccount>();
 
         private string? _currentUsername;
@@ -42,13 +50,16 @@ namespace ConstructionMaterialManager.Security
         public AuthService(
             string? storageFilePath = null,
             IDataProtector? protector = null,
-            AuditService? auditService = null)
+            AuditService? auditService = null,
+            TimeProvider? timeProvider = null)
         {
             _storageFilePath = string.IsNullOrWhiteSpace(storageFilePath)
                 ? AppPaths.UsersFilePath
                 : storageFilePath;
             _protector = protector ?? new DpapiDataProtector();
             _auditService = auditService;
+            _timeProvider = timeProvider ?? TimeProvider.System;
+            _storeMutexName = BuildStoreMutexName(_storageFilePath);
 
             LoadUsers();
         }
@@ -75,6 +86,17 @@ namespace ConstructionMaterialManager.Security
         }
 
         public bool HasAnyUsers => _users.Count > 0;
+
+        /// <summary>
+        /// True when an existing user store file failed integrity, DPAPI, or JSON validation.
+        /// While true, sign-in and first-run setup are blocked (fail-closed).
+        /// </summary>
+        public bool IsStoreCorrupted { get; private set; }
+
+        /// <summary>
+        /// Non-empty explanation when <see cref="IsStoreCorrupted"/> is true.
+        /// </summary>
+        public string StoreErrorMessage { get; private set; } = string.Empty;
 
         /// <summary>
         /// Validates a username: 3-32 characters using only letters, digits, '_', '-', '.'.
@@ -104,6 +126,12 @@ namespace ConstructionMaterialManager.Security
         /// </summary>
         public OperationResult<UserAccount> CreateInitialAdmin(string username, string password)
         {
+            if (IsStoreCorrupted)
+            {
+                AuditFor(username, "AUTH_STORE_CORRUPTED", "Blocked initial admin setup because store is corrupted.");
+                return OperationResult<UserAccount>.Fail(StoreErrorMessage);
+            }
+
             if (HasAnyUsers)
                 return OperationResult<UserAccount>.Fail("An administrator account already exists.");
 
@@ -127,7 +155,8 @@ namespace ConstructionMaterialManager.Security
                 PasswordSalt = salt,
                 Iterations = iterations,
                 Role = UserRole.Admin,
-                IsActive = true
+                IsActive = true,
+                CreatedAtUtc = _timeProvider.GetUtcNow().UtcDateTime
             };
 
             _users.Add(admin);
@@ -153,10 +182,22 @@ namespace ConstructionMaterialManager.Security
         /// </summary>
         public OperationResult<UserAccount> Login(string username, string password)
         {
+            if (IsStoreCorrupted)
+            {
+                AuditFor(username, "AUTH_STORE_CORRUPTED", "Blocked login because user store is corrupted.");
+                return OperationResult<UserAccount>.Fail(StoreErrorMessage);
+            }
+
             UserAccount? user = FindUser(username);
 
             if (user is null)
             {
+                // Equalize PBKDF2 timing so unknown usernames cannot be distinguished by latency.
+                _ = PasswordHasher.VerifyPassword(
+                    string.IsNullOrEmpty(password) ? "TimingSafeFallback!1" : password,
+                    s_dummyPbkdf2.Hash,
+                    s_dummyPbkdf2.Salt,
+                    s_dummyPbkdf2.Iterations);
                 AuditFor(username, "LOGIN_FAILED", "Unknown username.");
                 return OperationResult<UserAccount>.Fail("Invalid username or password.");
             }
@@ -167,17 +208,24 @@ namespace ConstructionMaterialManager.Security
                 return OperationResult<UserAccount>.Fail("Account is deactivated. Contact an administrator.");
             }
 
-            DateTime now = DateTime.UtcNow;
+            DateTime now = _timeProvider.GetUtcNow().UtcDateTime;
 
-            if (user.LockoutUntilUtc is DateTime lockoutUntil && lockoutUntil > now)
+            if (user.LockoutUntilUtc is DateTime lockoutUntil)
             {
-                int remainingMinutes = (int)Math.Ceiling((lockoutUntil - now).TotalMinutes);
-                if (remainingMinutes < 1)
-                    remainingMinutes = 1;
+                if (lockoutUntil > now)
+                {
+                    int remainingMinutes = (int)Math.Ceiling((lockoutUntil - now).TotalMinutes);
+                    if (remainingMinutes < 1)
+                        remainingMinutes = 1;
 
-                AuditFor(username, "LOGIN_BLOCKED", "Account is locked out.");
-                return OperationResult<UserAccount>.Fail(
-                    $"Account is locked. Try again in {remainingMinutes} minute(s).");
+                    AuditFor(username, "LOGIN_BLOCKED", "Account is locked out.");
+                    return OperationResult<UserAccount>.Fail(
+                        $"Account is locked. Try again in {remainingMinutes} minute(s).");
+                }
+
+                // Lockout window has expired; reset counters for a clean attempt window.
+                user.FailedLoginAttempts = 0;
+                user.LockoutUntilUtc = null;
             }
 
             if (!PasswordHasher.VerifyPassword(password, user.PasswordHash, user.PasswordSalt, user.Iterations))
@@ -309,7 +357,8 @@ namespace ConstructionMaterialManager.Security
                 PasswordSalt = salt,
                 Iterations = iterations,
                 Role = role,
-                IsActive = true
+                IsActive = true,
+                CreatedAtUtc = _timeProvider.GetUtcNow().UtcDateTime
             };
 
             _users.Add(user);
@@ -599,97 +648,165 @@ namespace ConstructionMaterialManager.Security
 
         private void LoadUsers()
         {
-            try
+            ExecuteWithStoreLock(() =>
             {
-                if (!File.Exists(_storageFilePath))
-                    return;
-
-                var fileInfo = new FileInfo(_storageFilePath);
-                if (fileInfo.Length == 0 || fileInfo.Length > FileHelper.MaxJsonFileSizeBytes)
-                {
-                    AppLogger.LogInfo(
-                        "AuthService.LoadUsers",
-                        $"Ignoring user store at '{_storageFilePath}' because its size ({fileInfo.Length} bytes) is invalid.");
-                    return;
-                }
-
-                byte[] protectedBytes = File.ReadAllBytes(_storageFilePath);
-                byte[] plaintext = _protector.Unprotect(protectedBytes);
+                IsStoreCorrupted = false;
+                StoreErrorMessage = string.Empty;
 
                 try
                 {
-                    string json = Encoding.UTF8.GetString(plaintext);
-                    UserStore? store = JsonSerializer.Deserialize<UserStore>(json, s_jsonOptions);
-
-                    if (store is null)
+                    if (!File.Exists(_storageFilePath))
                         return;
 
-                    List<UserAccount>? storedUsers = store.Users;
-                    if (storedUsers is null)
-                        return;
-
-                    _users.Clear();
-                    foreach (UserAccount? user in storedUsers)
+                    var fileInfo = new FileInfo(_storageFilePath);
+                    if (fileInfo.Length == 0 || fileInfo.Length > FileHelper.MaxJsonFileSizeBytes)
                     {
-                        if (user is not null && !string.IsNullOrWhiteSpace(user.Username))
-                            _users.Add(user);
+                        AppLogger.LogInfo(
+                            "AuthService.LoadUsers",
+                            $"User store at '{_storageFilePath}' has invalid size ({fileInfo.Length} bytes). Failing closed.");
+                        MarkStoreCorrupted();
+                        return;
+                    }
+
+                    byte[] protectedBytes = File.ReadAllBytes(_storageFilePath);
+                    byte[] plaintext = _protector.Unprotect(protectedBytes);
+
+                    try
+                    {
+                        string json = Encoding.UTF8.GetString(plaintext);
+                        UserStore? store = JsonSerializer.Deserialize<UserStore>(json, s_jsonOptions);
+
+                        if (store is null || store.Users is null)
+                        {
+                            MarkStoreCorrupted();
+                            return;
+                        }
+
+                        _users.Clear();
+                        foreach (UserAccount? user in store.Users)
+                        {
+                            if (user is not null && !string.IsNullOrWhiteSpace(user.Username))
+                                _users.Add(user);
+                        }
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(plaintext);
                     }
                 }
-                finally
+                catch (Exception ex)
                 {
-                    CryptographicOperations.ZeroMemory(plaintext);
+                    AppLogger.LogError("AuthService.LoadUsers", ex);
+                    MarkStoreCorrupted();
                 }
-            }
-            catch (Exception ex)
-            {
-                AppLogger.LogError("AuthService.LoadUsers", ex);
-                _users.Clear();
-            }
+            });
+        }
+
+        private void MarkStoreCorrupted()
+        {
+            _users.Clear();
+            IsStoreCorrupted = true;
+            StoreErrorMessage = DefaultStoreCorruptedMessage;
         }
 
         private OperationResult SaveUsers()
         {
-            try
+            return ExecuteWithStoreLock(() =>
             {
-                string? directory = Path.GetDirectoryName(_storageFilePath);
-                if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-                    AppPaths.EnsureSecureDirectory(directory);
-
-                var store = new UserStore();
-                store.Users.AddRange(_users);
-
-                string json = JsonSerializer.Serialize(store, s_jsonOptions);
-                byte[] plaintext = Encoding.UTF8.GetBytes(json);
-
-                byte[] protectedBytes;
+                string? tempPath = null;
                 try
                 {
-                    protectedBytes = _protector.Protect(plaintext);
+                    string? directory = Path.GetDirectoryName(_storageFilePath);
+                    if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                        AppPaths.EnsureSecureDirectory(directory);
+
+                    var store = new UserStore();
+                    store.Users.AddRange(_users);
+
+                    string json = JsonSerializer.Serialize(store, s_jsonOptions);
+                    byte[] plaintext = Encoding.UTF8.GetBytes(json);
+
+                    byte[] protectedBytes;
+                    try
+                    {
+                        protectedBytes = _protector.Protect(plaintext);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(plaintext);
+                    }
+
+                    tempPath = _storageFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    File.WriteAllBytes(tempPath, protectedBytes);
+                    File.Move(tempPath, _storageFilePath, overwrite: true);
+                    tempPath = null;
+
+                    return OperationResult.Ok();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("AuthService.SaveUsers", ex);
+                    return OperationResult.Fail($"Could not save user data: {ex.Message}");
                 }
                 finally
                 {
-                    CryptographicOperations.ZeroMemory(plaintext);
+                    if (tempPath is not null)
+                        TryDelete(tempPath);
                 }
+            });
+        }
 
-                string tempPath = _storageFilePath + ".tmp";
+        private void ExecuteWithStoreLock(Action action)
+        {
+            ExecuteWithStoreLock(() =>
+            {
+                action();
+                return true;
+            });
+        }
+
+        private T ExecuteWithStoreLock<T>(Func<T> action)
+        {
+            using var mutex = new Mutex(initiallyOwned: false, name: _storeMutexName);
+            bool acquired = false;
+            try
+            {
                 try
                 {
-                    File.WriteAllBytes(tempPath, protectedBytes);
-                    File.Move(tempPath, _storageFilePath, overwrite: true);
+                    acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
                 }
-                catch
+                catch (AbandonedMutexException)
                 {
-                    TryDelete(tempPath);
-                    throw;
+                    acquired = true;
                 }
 
-                return OperationResult.Ok();
+                if (!acquired)
+                    throw new TimeoutException("Timed out waiting for exclusive access to the local user store.");
+
+                return action();
             }
-            catch (Exception ex)
+            finally
             {
-                AppLogger.LogError("AuthService.SaveUsers", ex);
-                return OperationResult.Fail($"Could not save user data: {ex.Message}");
+                if (acquired)
+                    mutex.ReleaseMutex();
             }
+        }
+
+        private static string BuildStoreMutexName(string storageFilePath)
+        {
+            string normalized;
+            try
+            {
+                normalized = Path.GetFullPath(storageFilePath).ToUpperInvariant();
+            }
+            catch
+            {
+                normalized = storageFilePath;
+            }
+
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+            string hex = Convert.ToHexString(hash.AsSpan(0, 16));
+            return $"Local\\CMM_UserStore_{hex}";
         }
 
         private static void TryDelete(string path)

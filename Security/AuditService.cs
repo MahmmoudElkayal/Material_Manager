@@ -10,7 +10,7 @@ using ConstructionMaterialManager.Services;
 namespace ConstructionMaterialManager.Security
 {
     /// <summary>
-    /// Result of verifying the audit log hash chain.
+    /// Result of verifying the audit log HMAC hash chain.
     /// </summary>
     public sealed record AuditVerificationResult(
         bool IsValid,
@@ -19,26 +19,53 @@ namespace ConstructionMaterialManager.Security
         string Message);
 
     /// <summary>
-    /// Append-only, hash-chained audit log. Each line is one JSON object; each entry
-    /// contains the SHA-256 hash of the previous entry so deletions or edits are detectable.
+    /// Append-only, HMAC-SHA256 hash-chained audit log. Each line is one JSON object; each
+    /// entry stores the keyed HMAC-SHA256 digest chaining from the previous entry so both
+    /// offline edits/deletions and unkeyed chain recomputations are detected.
     /// </summary>
     public sealed class AuditService
     {
         private const string GenesisHash = "GENESIS";
+        private const string CorruptTailMarker = "CORRUPT_TAIL";
+        private const int HmacKeySizeBytes = 32;
 
         private readonly object _lock = new object();
         private readonly string _logFilePath;
+        private readonly string _keyFilePath;
+        private readonly IDataProtector _protector;
+        private readonly byte[]? _hmacKeyOverride;
+        private readonly TimeProvider _timeProvider;
 
-        public AuditService(string? logFilePath = null)
+        private bool _tailInitialized;
+        private long _lastSequence;
+        private string _lastHash = GenesisHash;
+        private bool _chainCorrupted;
+        private byte[]? _cachedHmacKey;
+
+        public AuditService(
+            string? logFilePath = null,
+            IDataProtector? protector = null,
+            byte[]? hmacKeyOverride = null,
+            TimeProvider? timeProvider = null)
         {
             _logFilePath = string.IsNullOrWhiteSpace(logFilePath)
                 ? AppPaths.AuditLogFilePath
                 : logFilePath;
+            _keyFilePath = _logFilePath + ".key";
+            _protector = protector ?? new DpapiDataProtector();
+            _timeProvider = timeProvider ?? TimeProvider.System;
+
+            if (hmacKeyOverride is not null)
+            {
+                if (hmacKeyOverride.Length < 16)
+                    throw new ArgumentException("HMAC key must be at least 16 bytes.", nameof(hmacKeyOverride));
+                _hmacKeyOverride = hmacKeyOverride.ToArray();
+            }
         }
 
         /// <summary>
-        /// Appends an audit entry. Never throws: I/O failures are written to the application
-        /// log so the calling operation can continue.
+        /// Appends an audit entry in O(1) time using the cached chain tail and keyed HMAC-SHA256.
+        /// Never throws: I/O failures are written to the application log so callers can continue.
         /// </summary>
         public void Log(string username, string action, string target = "", string details = "")
         {
@@ -46,43 +73,37 @@ namespace ConstructionMaterialManager.Security
             {
                 try
                 {
-                    string? lastLine = ReadLastLine();
-                    long nextSequence = 1;
-                    string previousHash = GenesisHash;
+                    InitializeTailCacheIfNeeded();
 
-                    if (!string.IsNullOrWhiteSpace(lastLine))
+                    byte[]? hmacKey = EnsureHmacKeyForWrite();
+                    if (hmacKey is null)
                     {
-                        try
-                        {
-                            AuditEntry? lastEntry = JsonSerializer.Deserialize<AuditEntry>(lastLine);
-                            if (lastEntry is not null)
-                            {
-                                nextSequence = lastEntry.Sequence + 1;
-                                previousHash = string.IsNullOrEmpty(lastEntry.EntryHash)
-                                    ? GenesisHash
-                                    : lastEntry.EntryHash;
-                            }
-                        }
-                        catch (JsonException ex)
-                        {
-                            AppLogger.LogError("AuditService.Log", ex);
-                        }
+                        AppLogger.LogInfo(
+                            "AuditService.Log",
+                            $"Skipping audit append for '{action}' because the integrity key is unavailable for an existing log.");
+                        return;
                     }
+
+                    long nextSequence = _lastSequence + 1;
+                    string previousHash = _chainCorrupted ? CorruptTailMarker : _lastHash;
 
                     var entry = new AuditEntry
                     {
                         Sequence = nextSequence,
-                        TimestampUtc = DateTime.UtcNow,
+                        TimestampUtc = _timeProvider.GetUtcNow().UtcDateTime,
                         Username = Sanitize(username),
                         Action = Sanitize(action),
                         Target = Sanitize(target),
                         Details = Sanitize(details),
                         PreviousHash = previousHash
                     };
-                    entry.EntryHash = ComputeHash(entry);
+                    entry.EntryHash = ComputeHmac(entry, hmacKey);
 
                     EnsureLogDirectory();
                     File.AppendAllText(_logFilePath, JsonSerializer.Serialize(entry) + "\n", new UTF8Encoding(false));
+
+                    _lastSequence = entry.Sequence;
+                    _lastHash = entry.EntryHash;
                 }
                 catch (Exception ex)
                 {
@@ -132,7 +153,7 @@ namespace ConstructionMaterialManager.Security
         }
 
         /// <summary>
-        /// Recomputes the whole hash chain and reports the first entry that does not match.
+        /// Recomputes the full HMAC-SHA256 hash chain and reports the first invalid entry.
         /// </summary>
         public AuditVerificationResult VerifyIntegrity()
         {
@@ -141,6 +162,7 @@ namespace ConstructionMaterialManager.Security
                 if (!File.Exists(_logFilePath))
                     return new AuditVerificationResult(true, 0, null, "Audit log is empty (no entries).");
 
+                byte[]? hmacKey = null;
                 long expectedSequence = 1;
                 string expectedPreviousHash = GenesisHash;
                 int verifiedCount = 0;
@@ -154,6 +176,19 @@ namespace ConstructionMaterialManager.Security
 
                         if (string.IsNullOrWhiteSpace(line))
                             continue;
+
+                        if (hmacKey is null)
+                        {
+                            hmacKey = TryLoadHmacKeyForVerify();
+                            if (hmacKey is null)
+                            {
+                                return new AuditVerificationResult(
+                                    false,
+                                    verifiedCount,
+                                    expectedSequence,
+                                    "Audit integrity key is missing or unreadable.");
+                            }
+                        }
 
                         AuditEntry? entry;
                         try
@@ -199,14 +234,14 @@ namespace ConstructionMaterialManager.Security
                                 $"Audit log chain is broken at entry {entry.Sequence} (line {lineNumber}): previous hash does not match.");
                         }
 
-                        string actualHash = ComputeHash(entry);
+                        string actualHash = ComputeHmac(entry, hmacKey);
                         if (!string.Equals(entry.EntryHash, actualHash, StringComparison.Ordinal))
                         {
                             return new AuditVerificationResult(
                                 false,
                                 verifiedCount,
                                 entry.Sequence,
-                                $"Audit log entry {entry.Sequence} (line {lineNumber}) has been modified: hash mismatch.");
+                                $"Audit log entry {entry.Sequence} (line {lineNumber}) has been modified: HMAC mismatch.");
                         }
 
                         expectedSequence = entry.Sequence + 1;
@@ -230,11 +265,135 @@ namespace ConstructionMaterialManager.Security
                     true,
                     verifiedCount,
                     null,
-                    $"Audit log verified: {verifiedCount} entries are intact.");
+                    $"Audit log verified (HMAC-SHA256): {verifiedCount} entries are intact.");
             }
         }
 
-        private static string ComputeHash(AuditEntry entry)
+        private void InitializeTailCacheIfNeeded()
+        {
+            if (_tailInitialized)
+                return;
+
+            _tailInitialized = true;
+            _lastSequence = 0;
+            _lastHash = GenesisHash;
+            _chainCorrupted = false;
+
+            if (!File.Exists(_logFilePath))
+                return;
+
+            string? lastLine = null;
+            int nonEmptyLineCount = 0;
+
+            foreach (string line in File.ReadLines(_logFilePath, Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+
+                nonEmptyLineCount++;
+                lastLine = line;
+            }
+
+            if (nonEmptyLineCount == 0 || string.IsNullOrWhiteSpace(lastLine))
+                return;
+
+            try
+            {
+                AuditEntry? lastEntry = JsonSerializer.Deserialize<AuditEntry>(lastLine);
+                if (lastEntry is not null && lastEntry.Sequence > 0 && !string.IsNullOrEmpty(lastEntry.EntryHash))
+                {
+                    _lastSequence = lastEntry.Sequence;
+                    _lastHash = lastEntry.EntryHash;
+                    return;
+                }
+            }
+            catch (JsonException ex)
+            {
+                AppLogger.LogError("AuditService.InitializeTailCacheIfNeeded", ex);
+            }
+
+            // Never reset back to Sequence = 1 / GENESIS on a corrupted tail.
+            _chainCorrupted = true;
+            _lastSequence = nonEmptyLineCount;
+            _lastHash = CorruptTailMarker;
+        }
+
+        private byte[]? EnsureHmacKeyForWrite()
+        {
+            if (_hmacKeyOverride is not null)
+                return _hmacKeyOverride;
+
+            if (_cachedHmacKey is not null)
+                return _cachedHmacKey;
+
+            if (File.Exists(_keyFilePath))
+            {
+                _cachedHmacKey = TryLoadKeyFromDisk();
+                return _cachedHmacKey;
+            }
+
+            // If an audit file already exists with entries but no key exists, do not mint a
+            // new key that would mask missing-key verification errors.
+            if (File.Exists(_logFilePath) && new FileInfo(_logFilePath).Length > 0)
+                return null;
+
+            byte[] key = RandomNumberGenerator.GetBytes(HmacKeySizeBytes);
+            byte[] protectedKey = _protector.Protect(key);
+
+            EnsureLogDirectory();
+            string tempPath = _keyFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllBytes(tempPath, protectedKey);
+                File.Move(tempPath, _keyFilePath, overwrite: true);
+                _cachedHmacKey = key;
+                return _cachedHmacKey;
+            }
+            catch
+            {
+                TryDelete(tempPath);
+                CryptographicOperations.ZeroMemory(key);
+                throw;
+            }
+        }
+
+        private byte[]? TryLoadHmacKeyForVerify()
+        {
+            if (_hmacKeyOverride is not null)
+                return _hmacKeyOverride;
+
+            if (_cachedHmacKey is not null)
+                return _cachedHmacKey;
+
+            if (!File.Exists(_keyFilePath))
+                return null;
+
+            _cachedHmacKey = TryLoadKeyFromDisk();
+            return _cachedHmacKey;
+        }
+
+        private byte[]? TryLoadKeyFromDisk()
+        {
+            try
+            {
+                byte[] protectedKey = File.ReadAllBytes(_keyFilePath);
+                byte[] key = _protector.Unprotect(protectedKey);
+                if (key.Length < 16)
+                {
+                    CryptographicOperations.ZeroMemory(key);
+                    return null;
+                }
+
+                return key;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("AuditService.TryLoadKeyFromDisk", ex);
+                return null;
+            }
+        }
+
+        private static string ComputeHmac(AuditEntry entry, byte[] hmacKey)
         {
             string payload =
                 $"{entry.Sequence}|{entry.TimestampUtc:O}|{entry.Username}|{entry.Action}|{entry.Target}|{entry.Details}|{entry.PreviousHash}";
@@ -242,7 +401,7 @@ namespace ConstructionMaterialManager.Security
             byte[] payloadBytes = Encoding.UTF8.GetBytes(payload);
             try
             {
-                return Convert.ToHexString(SHA256.HashData(payloadBytes));
+                return Convert.ToHexString(HMACSHA256.HashData(hmacKey, payloadBytes));
             }
             finally
             {
@@ -255,26 +414,24 @@ namespace ConstructionMaterialManager.Security
             return DataValidationService.SanitizeForExport(value) ?? string.Empty;
         }
 
-        private string? ReadLastLine()
-        {
-            if (!File.Exists(_logFilePath))
-                return null;
-
-            string? lastLine = null;
-            foreach (string line in File.ReadLines(_logFilePath, Encoding.UTF8))
-            {
-                if (!string.IsNullOrWhiteSpace(line))
-                    lastLine = line;
-            }
-
-            return lastLine;
-        }
-
         private void EnsureLogDirectory()
         {
             string? directory = Path.GetDirectoryName(_logFilePath);
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                 AppPaths.EnsureSecureDirectory(directory);
+        }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch
+            {
+                // Temp file cleanup is best effort.
+            }
         }
     }
 }

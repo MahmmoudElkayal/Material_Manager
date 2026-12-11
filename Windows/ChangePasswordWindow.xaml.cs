@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using ConstructionMaterialManager.Security;
@@ -12,6 +13,7 @@ namespace ConstructionMaterialManager.Windows
     public partial class ChangePasswordWindow : Window
     {
         private readonly AuthService _authService;
+        private bool _isBusy;
 
         public ChangePasswordWindow(AuthService authService)
         {
@@ -23,8 +25,11 @@ namespace ConstructionMaterialManager.Windows
             Loaded += (_, _) => CurrentPasswordInput.Focus();
         }
 
-        private void Save_Click(object sender, RoutedEventArgs e)
+        private async void Save_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy)
+                return;
+
             HideError();
 
             string currentPassword = CurrentPasswordInput.Password;
@@ -60,7 +65,17 @@ namespace ConstructionMaterialManager.Windows
                 return;
             }
 
-            OperationResult result = _authService.ChangePassword(currentPassword, newPassword);
+            SetBusy(true);
+            OperationResult result;
+            try
+            {
+                result = await Task.Run(() => _authService.ChangePassword(currentPassword, newPassword));
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+
             if (!result.Success)
             {
                 ShowError(result.ErrorMessage);
@@ -74,6 +89,17 @@ namespace ConstructionMaterialManager.Windows
             DialogResult = true;
         }
 
+        private void SetBusy(bool busy)
+        {
+            _isBusy = busy;
+            CurrentPasswordInput.IsEnabled = !busy;
+            NewPasswordInput.IsEnabled = !busy;
+            ConfirmPasswordInput.IsEnabled = !busy;
+            SaveButton.IsEnabled = !busy;
+            CancelButton.IsEnabled = !busy;
+            Cursor = busy ? Cursors.Wait : null;
+        }
+
         private void PasswordInput_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
@@ -85,6 +111,9 @@ namespace ConstructionMaterialManager.Windows
 
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
+            if (_isBusy)
+                return;
+
             DialogResult = false;
         }
 

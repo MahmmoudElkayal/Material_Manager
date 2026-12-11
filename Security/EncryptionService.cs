@@ -25,7 +25,8 @@ namespace ConstructionMaterialManager.Security
     /// </summary>
     public static class EncryptionService
     {
-        public const string ExpectedFormat = "CMM-ENC-V1";
+        public const string ExpectedFormat = "CMM-ENC-V2";
+        public const string LegacyFormatV1 = "CMM-ENC-V1";
         public const string ExpectedKdf = "PBKDF2-SHA256";
         public const int KeySizeBytes = 32;
         public const int NonceSizeBytes = 12;
@@ -37,7 +38,7 @@ namespace ConstructionMaterialManager.Security
         private const string DecryptionFailedMessage =
             "Decryption failed: incorrect password or the file has been tampered with.";
 
-        private static readonly byte[] s_associatedData = Encoding.UTF8.GetBytes(ExpectedFormat);
+        private static readonly byte[] s_legacyAssociatedDataV1 = Encoding.UTF8.GetBytes(LegacyFormatV1);
 
         /// <summary>
         /// Encrypts a string using a password-derived key. Throws for invalid arguments;
@@ -72,9 +73,10 @@ namespace ConstructionMaterialManager.Security
                 plaintextBytes = Encoding.UTF8.GetBytes(plaintext);
                 byte[] ciphertext = new byte[plaintextBytes.Length];
 
+                byte[] aad = BuildAssociatedDataV2(ExpectedFormat, ExpectedKdf, iterations);
                 using (var aes = new AesGcm(key, TagSizeBytes))
                 {
-                    aes.Encrypt(nonce, plaintextBytes, ciphertext, tag, s_associatedData);
+                    aes.Encrypt(nonce, plaintextBytes, ciphertext, tag, aad);
                 }
 
                 return new EncryptedEnvelope
@@ -103,7 +105,10 @@ namespace ConstructionMaterialManager.Security
         {
             if (envelope is null)
                 return OperationResult<string>.Fail("No encrypted data was provided.");
-            if (!string.Equals(envelope.Format, ExpectedFormat, StringComparison.Ordinal))
+
+            bool isV2 = string.Equals(envelope.Format, ExpectedFormat, StringComparison.Ordinal);
+            bool isLegacyV1 = string.Equals(envelope.Format, LegacyFormatV1, StringComparison.Ordinal);
+            if (!isV2 && !isLegacyV1)
                 return OperationResult<string>.Fail("Unsupported encrypted file format.");
             if (!string.Equals(envelope.Kdf, ExpectedKdf, StringComparison.Ordinal))
                 return OperationResult<string>.Fail("Unsupported key derivation function.");
@@ -150,9 +155,13 @@ namespace ConstructionMaterialManager.Security
 
                 plaintext = new byte[ciphertext.Length];
 
+                byte[] aad = isV2
+                    ? BuildAssociatedDataV2(envelope.Format, envelope.Kdf, envelope.Iterations)
+                    : s_legacyAssociatedDataV1;
+
                 using (var aes = new AesGcm(key, TagSizeBytes))
                 {
-                    aes.Decrypt(nonce, ciphertext, tag, plaintext, s_associatedData);
+                    aes.Decrypt(nonce, ciphertext, tag, plaintext, aad);
                 }
 
                 return OperationResult<string>.Ok(Encoding.UTF8.GetString(plaintext));
@@ -176,6 +185,11 @@ namespace ConstructionMaterialManager.Security
                 if (plaintext is not null)
                     CryptographicOperations.ZeroMemory(plaintext);
             }
+        }
+
+        private static byte[] BuildAssociatedDataV2(string format, string kdf, int iterations)
+        {
+            return Encoding.UTF8.GetBytes($"{format}|{kdf}|{iterations}");
         }
     }
 }
