@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using ConstructionMaterialManager.Models;
+using ConstructionMaterialManager.Security;
+using ConstructionMaterialManager.Services;
 
 namespace ConstructionMaterialManager.Windows
 {
@@ -12,12 +14,31 @@ namespace ConstructionMaterialManager.Windows
     {
         #region Fields
 
-        private List<Material> _materials;
-        private List<Order> _orders;
+        private static readonly Brush ReadOnlyBackground = CreateBrush("#F5F5F5");
+        private static readonly Brush NoticeInfoBackground = CreateBrush("#E3F2FD");
+        private static readonly Brush NoticeInfoBorder = CreateBrush("#90CAF9");
+        private static readonly Brush NoticeInfoForeground = CreateBrush("#1565C0");
+        private static readonly Brush NoticeWarningBackground = CreateBrush("#FFF8E1");
+        private static readonly Brush NoticeWarningBorder = CreateBrush("#FFB74D");
+        private static readonly Brush NoticeWarningForeground = CreateBrush("#E65100");
 
-        // Calculated quantities to pass to order section
-        private decimal _currentQuantity = 0;
-        private string _currentUnit = "";
+        private readonly List<Material> _materials;
+        private readonly List<Order> _orders;
+        private readonly AuthService _authService;
+        private readonly AuditService _auditService;
+        private readonly Action? _onOrderCreated;
+
+        // Calculated quantities to pass to the order section
+        private decimal _currentQuantity = 0m;
+
+        // Primary calculation result (before unit resolution)
+        private decimal _calculatedPrimaryQuantity = 0m;
+        private string _calculatedPrimaryUnit = string.Empty;
+        private int? _calculatedTileCount;
+        private bool _isUnitMismatch;
+        private bool _orderQuantityEditedByUser;
+        private string _lastCalculationNotes = string.Empty;
+        private bool _suppressQuantityChange;
 
         // Category names matching each tab index
         private readonly string[] _tabCategories = { "Concrete", "Steel", "Paint", "Tiles" };
@@ -26,11 +47,24 @@ namespace ConstructionMaterialManager.Windows
 
         #region Constructor
 
-        public CalculatorWindow(List<Material> materials, List<Order> orders)
+        public CalculatorWindow(
+            List<Material> materials,
+            List<Order> orders,
+            AuthService authService,
+            AuditService auditService,
+            Action? onOrderCreated = null)
         {
+            _materials = materials ?? new List<Material>();
+            _orders = orders ?? new List<Order>();
+            _authService = authService ?? throw new ArgumentNullException(nameof(authService));
+            _auditService = auditService ?? throw new ArgumentNullException(nameof(auditService));
+            _onOrderCreated = onOrderCreated;
+
             InitializeComponent();
-            _materials = materials;
-            _orders = orders;
+
+            ConcreteElementType.SelectedIndex = 0;
+            PaintSurfaceType.SelectedIndex = 0;
+
             FilterMaterialCombo("Concrete"); // Default to first tab
         }
 
@@ -41,105 +75,341 @@ namespace ConstructionMaterialManager.Windows
         /// <summary>Filters the Material ComboBox to match the selected calculator tab's category.</summary>
         private void TabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (CalculatorTabs.SelectedIndex < 0 || CalculatorTabs.SelectedIndex >= _tabCategories.Length)
+            // Ignore bubbled SelectionChanged events from nested ComboBoxes.
+            if (!ReferenceEquals(e.Source, CalculatorTabs))
+            {
                 return;
+            }
 
-            string category = _tabCategories[CalculatorTabs.SelectedIndex];
-            FilterMaterialCombo(category);
+            if (CalculatorTabs.SelectedIndex < 0 || CalculatorTabs.SelectedIndex >= _tabCategories.Length)
+            {
+                return;
+            }
 
-            // Clear order section when switching tabs
-            _currentQuantity = 0;
-            OrderQuantityBox.Text = "";
-            UpdateOrderTotal();
+            FilterMaterialCombo(_tabCategories[CalculatorTabs.SelectedIndex]);
         }
 
         /// <summary>Populates the Material ComboBox with materials matching the given category.</summary>
         private void FilterMaterialCombo(string category)
         {
             if (MaterialComboBox == null) return;
+
             var filtered = _materials.Where(m => m.Category == category).ToList();
             MaterialComboBox.ItemsSource = filtered;
             MaterialComboBox.SelectedIndex = -1;
-            OrderQuantityBox.Text = "";
-            OrderPriceBox.Text = "";
-            OrderTotalBox.Text = "";
-            CreateOrderBtn.IsEnabled = false;
+
+            ResetOrderSection();
+        }
+
+        private string CurrentCategory
+        {
+            get
+            {
+                if (CalculatorTabs.SelectedIndex >= 0 && CalculatorTabs.SelectedIndex < _tabCategories.Length)
+                {
+                    return _tabCategories[CalculatorTabs.SelectedIndex];
+                }
+
+                return "General";
+            }
         }
 
         #endregion
 
         #region Order Section
 
-        /// <summary>Auto-fills unit price and unit when a material is selected from the ComboBox.</summary>
+        /// <summary>Auto-fills unit price and resolves the calculated quantity for the material.</summary>
         private void MaterialComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (MaterialComboBox.SelectedItem is Material mat)
+            if (MaterialComboBox.SelectedItem is Material material)
             {
-                OrderPriceBox.Text = mat.UnitPrice.ToString("N2");
-                _currentUnit = mat.Unit;
+                OrderPriceBox.Text = material.UnitPrice.ToString("N2");
+
+                if (_calculatedPrimaryQuantity > 0m &&
+                    !string.IsNullOrEmpty(_calculatedPrimaryUnit))
+                {
+                    ResolveAndApplyOrderQuantity(material);
+                }
+                else
+                {
+                    UpdateOrderTotal();
+                }
             }
             else
             {
-                OrderPriceBox.Text = "";
+                OrderPriceBox.Text = string.Empty;
+                UpdateOrderTotal();
             }
+        }
+
+        /// <summary>
+        /// Aligns the calculator result with the selected material's pricing unit.
+        /// Unit mismatches unlock the quantity box so the user can adjust it.
+        /// </summary>
+        private void ResolveAndApplyOrderQuantity(Material material)
+        {
+            var resolution = CalculationService.ResolveOrderQuantityForMaterial(
+                CurrentCategory,
+                material,
+                _calculatedPrimaryQuantity,
+                _calculatedPrimaryUnit,
+                _calculatedTileCount);
+
+            _isUnitMismatch = resolution.IsUnitMismatch;
+            _currentQuantity = resolution.Quantity;
+
+            SetOrderQuantityText(resolution.Quantity);
+
+            if (resolution.IsUnitMismatch)
+            {
+                _orderQuantityEditedByUser = false;
+                OrderQuantityBox.IsReadOnly = false;
+                OrderQuantityBox.Background = Brushes.White;
+                OrderQuantityBox.ToolTip =
+                    "Unit mismatch — adjust the quantity to match the material's pricing unit.";
+                ShowOrderNotice(
+                    resolution.Notice ??
+                    "The calculated unit does not match the material's pricing unit. Verify the quantity.",
+                    warning: true);
+            }
+            else
+            {
+                _orderQuantityEditedByUser = false;
+                OrderQuantityBox.IsReadOnly = true;
+                OrderQuantityBox.Background = ReadOnlyBackground;
+                OrderQuantityBox.ToolTip = null;
+
+                if (resolution.WasConverted && !string.IsNullOrWhiteSpace(resolution.Notice))
+                {
+                    ShowOrderNotice(resolution.Notice, warning: false);
+                }
+                else
+                {
+                    HideOrderNotice();
+                }
+            }
+
             UpdateOrderTotal();
+        }
+
+        /// <summary>Applies a fresh primary calculation to the order panel.</summary>
+        private void ApplyCalculationToOrder(
+            decimal primaryQuantity,
+            string primaryUnit,
+            int? tileCount,
+            string notes)
+        {
+            _calculatedPrimaryQuantity = primaryQuantity;
+            _calculatedPrimaryUnit = primaryUnit;
+            _calculatedTileCount = tileCount;
+            _lastCalculationNotes = notes;
+
+            if (MaterialComboBox.SelectedItem is Material material)
+            {
+                ResolveAndApplyOrderQuantity(material);
+                return;
+            }
+
+            _currentQuantity = primaryQuantity;
+            _isUnitMismatch = false;
+            _orderQuantityEditedByUser = false;
+
+            SetOrderQuantityText(primaryQuantity);
+            OrderQuantityBox.IsReadOnly = true;
+            OrderQuantityBox.Background = ReadOnlyBackground;
+            OrderQuantityBox.ToolTip = null;
+
+            HideOrderNotice();
+            UpdateOrderTotal();
+        }
+
+        private void OrderQuantityBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_suppressQuantityChange || !_isUnitMismatch)
+            {
+                return;
+            }
+
+            _orderQuantityEditedByUser = true;
+
+            if (CalculationService.TryParsePositiveDecimal(
+                    OrderQuantityBox.Text, out decimal quantity, DataValidationService.MaxQuantity))
+            {
+                _currentQuantity = quantity;
+            }
+            else
+            {
+                _currentQuantity = 0m;
+            }
+
+            UpdateOrderTotal();
+        }
+
+        private void SetOrderQuantityText(decimal quantity)
+        {
+            _suppressQuantityChange = true;
+            OrderQuantityBox.Text = quantity.ToString("0.####");
+            _suppressQuantityChange = false;
         }
 
         /// <summary>Recalculates total cost and enables Create Order if all fields are valid.</summary>
         private void UpdateOrderTotal()
         {
-            if (_currentQuantity > 0 && MaterialComboBox.SelectedItem is Material mat)
+            if (MaterialComboBox.SelectedItem is Material material && _currentQuantity > 0m)
             {
-                decimal total = _currentQuantity * mat.UnitPrice;
-                OrderTotalBox.Text = total.ToString("N2");
-                CreateOrderBtn.IsEnabled = true;
+                var totalResult = CalculationService.CalculateOrderTotal(_currentQuantity, material.UnitPrice);
+                if (totalResult.Success && totalResult.Data > 0m)
+                {
+                    OrderTotalBox.Text = totalResult.Data.ToString("N2");
+                    CreateOrderBtn.IsEnabled = true;
+                    return;
+                }
             }
-            else
-            {
-                OrderTotalBox.Text = "";
-                CreateOrderBtn.IsEnabled = false;
-            }
+
+            OrderTotalBox.Text = string.Empty;
+            CreateOrderBtn.IsEnabled = false;
         }
 
         /// <summary>Creates a new Order from the current calculator result and adds it to the orders list.</summary>
         private void CreateOrder_Click(object sender, RoutedEventArgs e)
         {
-            if (MaterialComboBox.SelectedItem is not Material mat) return;
+            if (MaterialComboBox.SelectedItem is not Material material)
+            {
+                MessageBox.Show("Select a material first.", "Create Order",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (_currentQuantity <= 0m)
+            {
+                MessageBox.Show("Calculate a quantity before creating an order.", "Create Order",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var totalResult = CalculationService.CalculateOrderTotal(_currentQuantity, material.UnitPrice);
+            if (!totalResult.Success)
+            {
+                MessageBox.Show(totalResult.ErrorMessage, "Cannot Create Order",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            decimal total = totalResult.Data;
+
+            if (_isUnitMismatch && !_orderQuantityEditedByUser)
+            {
+                var confirmation = MessageBox.Show(
+                    "The calculated unit does not match the material's pricing unit.\n" +
+                    "Create the order anyway?",
+                    "Unit Mismatch",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+
+                if (confirmation != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
 
             int nextNumber = _orders.Count > 0 ? _orders.Max(o => o.OrderNumber) + 1 : 1;
-            decimal total = _currentQuantity * mat.UnitPrice;
 
             var order = new Order
             {
                 OrderNumber = nextNumber,
-                MaterialName = mat.Name,
-                Category = mat.Category,
+                MaterialName = material.Name,
+                Category = material.Category,
                 Quantity = _currentQuantity,
-                Unit = mat.Unit,
-                UnitPrice = mat.UnitPrice,
+                Unit = material.Unit,
+                UnitPrice = material.UnitPrice,
                 Total = total,
                 Date = DateTime.Now,
-                Status = "Pending"
+                Status = "Pending",
+                Notes = _lastCalculationNotes,
+                CreatedBy = _authService.CurrentUser?.Username ?? string.Empty
             };
 
+            var validation = DataValidationService.ValidateOrder(order);
+            if (!validation.Success)
+            {
+                MessageBox.Show(validation.ErrorMessage, "Invalid Order",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             _orders.Add(order);
+            _auditService.Log(
+                order.CreatedBy,
+                "ORDER_CREATED",
+                order.MaterialName,
+                $"Order #{order.OrderNumber}: {order.Quantity} {order.Unit}, EGP {order.Total:N2}");
 
             MessageBox.Show(
                 $"Order #{nextNumber} created successfully!\n\n" +
-                $"Material : {mat.Name}\n" +
-                $"Quantity : {_currentQuantity} {mat.Unit}\n" +
+                $"Material : {material.Name}\n" +
+                $"Quantity : {_currentQuantity} {material.Unit}\n" +
                 $"Total    : EGP {total:N2}\n" +
                 $"Status   : Pending",
                 "Order Created",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
 
-            // Reset order section
-            MaterialComboBox.SelectedIndex = -1;
-            OrderQuantityBox.Text = "";
-            OrderPriceBox.Text = "";
-            OrderTotalBox.Text = "";
+            ResetOrderSection();
+            _onOrderCreated?.Invoke();
+        }
+
+        /// <summary>Clears all order-section state, including stale calculated quantities.</summary>
+        private void ResetOrderSection()
+        {
+            _currentQuantity = 0m;
+            _calculatedPrimaryQuantity = 0m;
+            _calculatedPrimaryUnit = string.Empty;
+            _calculatedTileCount = null;
+            _isUnitMismatch = false;
+            _orderQuantityEditedByUser = false;
+            _lastCalculationNotes = string.Empty;
+
+            _suppressQuantityChange = true;
+            OrderQuantityBox.Text = string.Empty;
+            _suppressQuantityChange = false;
+
+            OrderPriceBox.Text = string.Empty;
+            OrderTotalBox.Text = string.Empty;
+            OrderQuantityBox.IsReadOnly = true;
+            OrderQuantityBox.Background = ReadOnlyBackground;
+            OrderQuantityBox.ToolTip = null;
+            HideOrderNotice();
             CreateOrderBtn.IsEnabled = false;
+
+            MaterialComboBox.SelectedIndex = -1;
+        }
+
+        private void ShowOrderNotice(string message, bool warning)
+        {
+            if (OrderUnitNoticeBorder == null || OrderUnitNoticeText == null) return;
+
+            OrderUnitNoticeText.Text = message;
+
+            if (warning)
+            {
+                OrderUnitNoticeBorder.Background = NoticeWarningBackground;
+                OrderUnitNoticeBorder.BorderBrush = NoticeWarningBorder;
+                OrderUnitNoticeText.Foreground = NoticeWarningForeground;
+            }
+            else
+            {
+                OrderUnitNoticeBorder.Background = NoticeInfoBackground;
+                OrderUnitNoticeBorder.BorderBrush = NoticeInfoBorder;
+                OrderUnitNoticeText.Foreground = NoticeInfoForeground;
+            }
+
+            OrderUnitNoticeBorder.Visibility = Visibility.Visible;
+        }
+
+        private void HideOrderNotice()
+        {
+            if (OrderUnitNoticeBorder == null) return;
+            OrderUnitNoticeBorder.Visibility = Visibility.Collapsed;
         }
 
         #endregion
@@ -149,17 +419,20 @@ namespace ConstructionMaterialManager.Windows
         /// <summary>Validates concrete inputs and enables/disables Calculate button.</summary>
         private void ConcreteInput_Changed(object sender, TextChangedEventArgs e)
         {
-            bool valid = TryParsePositiveDecimal(ConcreteLengthBox.Text, out _) &&
-                         TryParsePositiveDecimal(ConcreteWidthBox.Text, out _) &&
-                         TryParsePositiveDecimal(ConcreteDepthBox.Text, out _) &&
-                         TryParsePositiveInt(ConcreteCountBox.Text, out _);
+            bool lengthOk = CalculationService.TryParsePositiveDecimal(ConcreteLengthBox.Text, out _);
+            bool widthOk = CalculationService.TryParsePositiveDecimal(ConcreteWidthBox.Text, out _);
+            bool depthOk = CalculationService.TryParsePositiveDecimal(ConcreteDepthBox.Text, out _);
+            bool countOk = CalculationService.TryParsePositiveInt(ConcreteCountBox.Text, out _);
 
-            SetBorderValid(ConcreteLengthBox, TryParsePositiveDecimal(ConcreteLengthBox.Text, out _), "Enter a positive number (e.g. 4.5)");
-            SetBorderValid(ConcreteWidthBox, TryParsePositiveDecimal(ConcreteWidthBox.Text, out _), "Enter a positive number (e.g. 0.4)");
-            SetBorderValid(ConcreteDepthBox, TryParsePositiveDecimal(ConcreteDepthBox.Text, out _), "Enter a positive number (e.g. 3.0)");
-            SetBorderValid(ConcreteCountBox, TryParsePositiveInt(ConcreteCountBox.Text, out _), "Enter a positive whole number");
+            SetBorderValid(ConcreteLengthBox, lengthOk, "Enter a positive number (e.g. 4.5)");
+            SetBorderValid(ConcreteWidthBox, widthOk, "Enter a positive number (e.g. 0.4)");
+            SetBorderValid(ConcreteDepthBox, depthOk, "Enter a positive number (e.g. 3.0)");
+            SetBorderValid(ConcreteCountBox, countOk, "Enter a positive whole number");
 
-            if (ConcreteCalcBtn != null) ConcreteCalcBtn.IsEnabled = valid;
+            if (ConcreteCalcBtn != null)
+            {
+                ConcreteCalcBtn.IsEnabled = lengthOk && widthOk && depthOk && countOk;
+            }
         }
 
         /// <summary>
@@ -167,29 +440,34 @@ namespace ConstructionMaterialManager.Windows
         /// </summary>
         private void ConcreteCalc_Click(object sender, RoutedEventArgs e)
         {
-            if (!TryParsePositiveDecimal(ConcreteLengthBox.Text, out decimal L) ||
-                !TryParsePositiveDecimal(ConcreteWidthBox.Text, out decimal W) ||
-                !TryParsePositiveDecimal(ConcreteDepthBox.Text, out decimal D) ||
-                !TryParsePositiveInt(ConcreteCountBox.Text, out int count)) return;
+            if (!CalculationService.TryParsePositiveDecimal(ConcreteLengthBox.Text, out decimal length) ||
+                !CalculationService.TryParsePositiveDecimal(ConcreteWidthBox.Text, out decimal width) ||
+                !CalculationService.TryParsePositiveDecimal(ConcreteDepthBox.Text, out decimal depth) ||
+                !CalculationService.TryParsePositiveInt(ConcreteCountBox.Text, out int count))
+            {
+                return;
+            }
 
-            decimal volume = L * W * D * count;
-            decimal withWaste = Math.Round(volume * 1.10m, 2);
+            var result = CalculationService.CalculateConcrete(length, width, depth, count);
+            if (!result.Success || result.Data is not CalculationService.ConcreteResult data)
+            {
+                ShowCalculationError(result.ErrorMessage);
+                return;
+            }
 
             ConcreteResultText.Text =
-                $"Net Volume : {volume:F3} m³\n" +
-                $"With 10% waste : {withWaste:F3} m³  ← Order Quantity";
+                $"Net Volume : {data.NetVolumeM3:F3} m³\n" +
+                $"With {data.WastePercent:0}% waste : {data.OrderVolumeM3:F3} m³  ← Order Quantity";
 
-            _currentQuantity = withWaste;
-            _currentUnit = "m³";
-            OrderQuantityBox.Text = withWaste.ToString("F3");
-            UpdateOrderTotal();
+            string element = (ConcreteElementType.SelectedItem as ComboBoxItem)?.Content?.ToString()
+                             ?? "Concrete";
+            ApplyCalculationToOrder(data.OrderVolumeM3, "m³", null, element);
         }
 
         #endregion
 
         #region Steel Calculator
 
-        /// <summary>Validates steel inputs and enables/disables Calculate button.</summary>
         private void SteelInput_Changed(object sender, SelectionChangedEventArgs e)
         {
             ValidateSteel();
@@ -202,14 +480,17 @@ namespace ConstructionMaterialManager.Windows
 
         private void ValidateSteel()
         {
-            bool lengthOk = TryParsePositiveDecimal(SteelLengthBox?.Text, out _);
-            bool countOk = TryParsePositiveInt(SteelCountBox?.Text, out _);
-            bool diamOk = SteelDiameterBox?.SelectedItem != null;
+            bool lengthOk = CalculationService.TryParsePositiveDecimal(SteelLengthBox?.Text, out _);
+            bool countOk = CalculationService.TryParsePositiveInt(SteelCountBox?.Text, out _);
+            bool diameterOk = SteelDiameterBox?.SelectedItem is ComboBoxItem;
 
             SetBorderValid(SteelLengthBox, lengthOk, "Enter a positive number (e.g. 12)");
             SetBorderValid(SteelCountBox, countOk, "Enter a positive whole number");
 
-            if (SteelCalcBtn != null) SteelCalcBtn.IsEnabled = lengthOk && countOk && diamOk;
+            if (SteelCalcBtn != null)
+            {
+                SteelCalcBtn.IsEnabled = lengthOk && countOk && diameterOk;
+            }
         }
 
         /// <summary>
@@ -217,25 +498,25 @@ namespace ConstructionMaterialManager.Windows
         /// </summary>
         private void SteelCalc_Click(object sender, RoutedEventArgs e)
         {
-            if (SteelDiameterBox.SelectedItem is not ComboBoxItem diamItem) return;
-            if (!int.TryParse(diamItem.Content.ToString(), out int d)) return;
-            if (!TryParsePositiveDecimal(SteelLengthBox.Text, out decimal L)) return;
-            if (!TryParsePositiveInt(SteelCountBox.Text, out int count)) return;
+            if (SteelDiameterBox.SelectedItem is not ComboBoxItem diameterItem) return;
+            if (!int.TryParse(diameterItem.Content?.ToString(), out int diameter)) return;
 
-            decimal weightPerBar = ((decimal)(d * d) / 162m) * L;
-            decimal totalKg = weightPerBar * count;
-            decimal totalTons = totalKg / 1000m;
-            decimal withWaste = Math.Round(totalTons * 1.05m, 4);
+            if (!CalculationService.TryParsePositiveDecimal(SteelLengthBox.Text, out decimal barLength)) return;
+            if (!CalculationService.TryParsePositiveInt(SteelCountBox.Text, out int barCount)) return;
+
+            var result = CalculationService.CalculateSteel(diameter, barLength, barCount);
+            if (!result.Success || result.Data is not CalculationService.SteelResult data)
+            {
+                ShowCalculationError(result.ErrorMessage);
+                return;
+            }
 
             SteelResultText.Text =
-                $"Weight per bar : {weightPerBar:F3} kg\n" +
-                $"Total weight   : {totalKg:F2} kg  =  {totalTons:F4} Tons\n" +
-                $"With 5% waste  : {withWaste:F4} Tons  ← Order Quantity";
+                $"Weight per bar : {data.WeightPerBarKg:F3} kg\n" +
+                $"Total weight   : {data.TotalKg:F2} kg  =  {data.TotalTons:F4} Tons\n" +
+                $"With {data.WastePercent:0}% waste  : {data.OrderTons:F4} Tons  ← Order Quantity";
 
-            _currentQuantity = withWaste;
-            _currentUnit = "Ton";
-            OrderQuantityBox.Text = withWaste.ToString("F4");
-            UpdateOrderTotal();
+            ApplyCalculationToOrder(data.OrderTons, "Ton", null, $"Bar Ø{diameter}mm");
         }
 
         #endregion
@@ -246,6 +527,7 @@ namespace ConstructionMaterialManager.Windows
         private void PaintMode_Changed(object sender, RoutedEventArgs e)
         {
             if (DirectAreaPanel == null || LxHPanel == null) return;
+
             if (PaintDirectArea.IsChecked == true)
             {
                 DirectAreaPanel.Visibility = Visibility.Visible;
@@ -256,6 +538,7 @@ namespace ConstructionMaterialManager.Windows
                 DirectAreaPanel.Visibility = Visibility.Collapsed;
                 LxHPanel.Visibility = Visibility.Visible;
             }
+
             ValidatePaint();
         }
 
@@ -271,19 +554,25 @@ namespace ConstructionMaterialManager.Windows
 
         private void ValidatePaint()
         {
-            bool coverageOk = TryParsePositiveDecimal(PaintCoverageBox?.Text, out _);
-            bool coatsOk = PaintCoatsBox?.SelectedItem != null;
-            bool areaOk;
-
-            if (PaintDirectArea?.IsChecked == true)
-                areaOk = TryParsePositiveDecimal(PaintAreaBox?.Text, out _);
-            else
-                areaOk = TryParsePositiveDecimal(PaintLengthBox?.Text, out _) &&
-                          TryParsePositiveDecimal(PaintHeightBox?.Text, out _);
+            bool coverageOk = CalculationService.TryParsePositiveDecimal(PaintCoverageBox?.Text, out _);
+            bool coatsOk = PaintCoatsBox?.SelectedItem is ComboBoxItem;
+            bool areaOk = CalculationService.TryParsePositiveDecimal(PaintAreaBox?.Text, out _);
+            bool lengthOk = CalculationService.TryParsePositiveDecimal(PaintLengthBox?.Text, out _);
+            bool heightOk = CalculationService.TryParsePositiveDecimal(PaintHeightBox?.Text, out _);
 
             SetBorderValid(PaintCoverageBox, coverageOk, "Enter a positive coverage rate (e.g. 12)");
+            SetBorderValid(PaintAreaBox, areaOk, "Enter a positive area in m²");
+            SetBorderValid(PaintLengthBox, lengthOk, "Enter a positive length (e.g. 5)");
+            SetBorderValid(PaintHeightBox, heightOk, "Enter a positive height (e.g. 3)");
 
-            if (PaintCalcBtn != null) PaintCalcBtn.IsEnabled = areaOk && coatsOk && coverageOk;
+            bool dimensionsOk = PaintDirectArea?.IsChecked == true
+                ? areaOk
+                : lengthOk && heightOk;
+
+            if (PaintCalcBtn != null)
+            {
+                PaintCalcBtn.IsEnabled = dimensionsOk && coatsOk && coverageOk;
+            }
         }
 
         /// <summary>
@@ -291,34 +580,38 @@ namespace ConstructionMaterialManager.Windows
         /// </summary>
         private void PaintCalc_Click(object sender, RoutedEventArgs e)
         {
-            if (!TryParsePositiveDecimal(PaintCoverageBox.Text, out decimal coverage)) return;
+            if (!CalculationService.TryParsePositiveDecimal(PaintCoverageBox.Text, out decimal coverage)) return;
             if (PaintCoatsBox.SelectedItem is not ComboBoxItem coatItem) return;
-            if (!int.TryParse(coatItem.Content.ToString(), out int coats)) return;
+            if (!int.TryParse(coatItem.Content?.ToString(), out int coats)) return;
 
-            decimal area;
+            OperationResult<CalculationService.PaintResult> result;
+            string surface = (PaintSurfaceType.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Paint";
+
             if (PaintDirectArea.IsChecked == true)
             {
-                if (!TryParsePositiveDecimal(PaintAreaBox.Text, out area)) return;
+                if (!CalculationService.TryParsePositiveDecimal(PaintAreaBox.Text, out decimal area)) return;
+                result = CalculationService.CalculatePaint(area, coats, coverage);
             }
             else
             {
-                if (!TryParsePositiveDecimal(PaintLengthBox.Text, out decimal pL) ||
-                    !TryParsePositiveDecimal(PaintHeightBox.Text, out decimal pH)) return;
-                area = pL * pH;
+                if (!CalculationService.TryParsePositiveDecimal(PaintLengthBox.Text, out decimal length)) return;
+                if (!CalculationService.TryParsePositiveDecimal(PaintHeightBox.Text, out decimal height)) return;
+                result = CalculationService.CalculatePaintFromDimensions(length, height, coats, coverage);
             }
 
-            decimal liters = Math.Round((area * coats) / coverage, 2);
+            if (!result.Success || result.Data is not CalculationService.PaintResult data)
+            {
+                ShowCalculationError(result.ErrorMessage);
+                return;
+            }
 
             PaintResultText.Text =
-                $"Surface Area   : {area:F2} m²\n" +
-                $"Coats          : {coats}\n" +
-                $"Coverage Rate  : {coverage} m²/liter\n" +
-                $"Paint Needed   : {liters:F2} Liters  ← Order Quantity";
+                $"Surface Area   : {data.SurfaceAreaM2:F2} m²\n" +
+                $"Coats          : {data.Coats}\n" +
+                $"Coverage Rate  : {data.CoverageRate} m²/liter\n" +
+                $"Paint Needed   : {data.LitersNeeded:F2} Liters  ← Order Quantity";
 
-            _currentQuantity = liters;
-            _currentUnit = "Liter";
-            OrderQuantityBox.Text = liters.ToString("F2");
-            UpdateOrderTotal();
+            ApplyCalculationToOrder(data.LitersNeeded, "Liter", null, surface);
         }
 
         #endregion
@@ -337,24 +630,22 @@ namespace ConstructionMaterialManager.Windows
 
         private void ValidateTiles()
         {
-            bool lOk = TryParsePositiveDecimal(TilesLengthBox?.Text, out _);
-            bool wOk = TryParsePositiveDecimal(TilesWidthBox?.Text, out _);
-            bool sizeOk = TileSizeBox?.SelectedItem != null;
+            bool lengthOk = CalculationService.TryParsePositiveDecimal(TilesLengthBox?.Text, out _);
+            bool widthOk = CalculationService.TryParsePositiveDecimal(TilesWidthBox?.Text, out _);
+            bool sizeOk = TileSizeBox?.SelectedItem is ComboBoxItem;
 
-            bool wasteOk = false;
-            if (decimal.TryParse(TilesWasteBox?.Text, out decimal waste) && waste >= 5 && waste <= 20)
-                wasteOk = true;
+            bool wasteOk = CalculationService.TryParsePositiveDecimal(
+                               TilesWasteBox?.Text, out decimal waste, 20m) &&
+                           waste >= 5m;
 
-            SetBorderValid(TilesLengthBox, lOk, "Enter a positive number (e.g. 5.0)");
-            SetBorderValid(TilesWidthBox, wOk, "Enter a positive number (e.g. 4.0)");
-            if (TilesWasteBox != null)
+            SetBorderValid(TilesLengthBox, lengthOk, "Enter a positive number (e.g. 5.0)");
+            SetBorderValid(TilesWidthBox, widthOk, "Enter a positive number (e.g. 4.0)");
+            SetBorderValid(TilesWasteBox, wasteOk, "Waste must be between 5% and 20%");
+
+            if (TilesCalcBtn != null)
             {
-                bool wasteValid = decimal.TryParse(TilesWasteBox.Text, out decimal w) && w >= 5 && w <= 20;
-                TilesWasteBox.BorderBrush = wasteValid ? Brushes.Gray : Brushes.Red;
-                TilesWasteBox.ToolTip = wasteValid ? null : "Waste must be between 5% and 20%";
+                TilesCalcBtn.IsEnabled = lengthOk && widthOk && sizeOk && wasteOk;
             }
-
-            if (TilesCalcBtn != null) TilesCalcBtn.IsEnabled = lOk && wOk && sizeOk && wasteOk;
         }
 
         /// <summary>
@@ -362,69 +653,74 @@ namespace ConstructionMaterialManager.Windows
         /// </summary>
         private void TilesCalc_Click(object sender, RoutedEventArgs e)
         {
-            if (!TryParsePositiveDecimal(TilesLengthBox.Text, out decimal tL) ||
-                !TryParsePositiveDecimal(TilesWidthBox.Text, out decimal tW)) return;
+            if (!CalculationService.TryParsePositiveDecimal(TilesLengthBox.Text, out decimal roomLength)) return;
+            if (!CalculationService.TryParsePositiveDecimal(TilesWidthBox.Text, out decimal roomWidth)) return;
 
             if (TileSizeBox.SelectedItem is not ComboBoxItem sizeItem) return;
-            if (!decimal.TryParse(sizeItem.Tag.ToString(), out decimal tileSideM)) return;
+            if (!CalculationService.TryParseInvariantDecimal(sizeItem.Tag?.ToString(), out decimal tileSide)) return;
 
-            if (!decimal.TryParse(TilesWasteBox.Text, out decimal waste)) return;
-            if (waste < 5 || waste > 20)
+            if (!CalculationService.TryParsePositiveDecimal(TilesWasteBox.Text, out decimal waste, 20m) ||
+                waste < 5m)
             {
-                waste = Math.Max(5, Math.Min(20, waste));
-                TilesWasteBox.Text = waste.ToString("F0");
+                MessageBox.Show("Waste must be between 5% and 20%.", "Invalid Waste",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
 
-            decimal roomArea = tL * tW;
-            decimal tileArea = tileSideM * tileSideM;
-            decimal tilesExact = roomArea / tileArea * (1 + waste / 100m);
-            int tilesCount = (int)Math.Ceiling(tilesExact);
-            decimal orderArea = Math.Round(roomArea * (1 + waste / 100m), 2);
+            var result = CalculationService.CalculateTiles(roomLength, roomWidth, tileSide, waste);
+            if (!result.Success || result.Data is not CalculationService.TilesResult data)
+            {
+                ShowCalculationError(result.ErrorMessage);
+                return;
+            }
 
+            string sizeLabel = sizeItem.Content?.ToString() ?? "Tiles";
             TilesResultText.Text =
-                $"Room Area      : {roomArea:F2} m²\n" +
-                $"Tile Area      : {tileArea:F4} m² ({sizeItem.Content})\n" +
-                $"With {waste}% waste : {tilesCount} tiles  ← Order Quantity\n" +
-                $"Room area in m²: {orderArea:F2} m²  ← Order Quantity (m²)";
+                $"Room Area      : {data.RoomAreaM2:F2} m²\n" +
+                $"Tile Area      : {data.TileAreaM2:F4} m² ({sizeLabel})\n" +
+                $"With {data.WastePercent:0}% waste : {data.TileCount} tiles  ← Order Quantity\n" +
+                $"Order area     : {data.OrderAreaM2:F2} m²";
 
-            _currentQuantity = orderArea;
-            _currentUnit = "m²";
-            OrderQuantityBox.Text = orderArea.ToString("F2");
-            UpdateOrderTotal();
+            ApplyCalculationToOrder(data.OrderAreaM2, "m²", data.TileCount, $"Tiles {sizeLabel}");
         }
 
         #endregion
 
         #region Validation Helpers
 
-        private bool TryParsePositiveDecimal(string text, out decimal value)
+        private static Brush CreateBrush(string hex)
         {
-            return decimal.TryParse(text, out value) && value > 0;
+            return (Brush)new BrushConverter().ConvertFromString(hex)!;
         }
 
-        private bool TryParsePositiveInt(string text, out int value)
+        private void SetBorderValid(TextBox? textBox, bool valid, string errorMessage = "")
         {
-            return int.TryParse(text, out value) && value > 0;
-        }
+            if (textBox == null) return;
 
-        private void SetBorderValid(TextBox tb, bool valid, string errorMsg = "")
-        {
-            if (tb == null) return;
-            if (string.IsNullOrEmpty(tb.Text))
+            if (string.IsNullOrEmpty(textBox.Text))
             {
-                tb.BorderBrush = Brushes.Gray;
-                tb.ToolTip = null;
+                textBox.BorderBrush = Brushes.Gray;
+                textBox.ToolTip = null;
             }
             else if (valid)
             {
-                tb.BorderBrush = Brushes.Gray;
-                tb.ToolTip = null;
+                textBox.BorderBrush = Brushes.Gray;
+                textBox.ToolTip = null;
             }
             else
             {
-                tb.BorderBrush = Brushes.Red;
-                tb.ToolTip = errorMsg;
+                textBox.BorderBrush = Brushes.Red;
+                textBox.ToolTip = errorMessage;
             }
+        }
+
+        private void ShowCalculationError(string? message)
+        {
+            MessageBox.Show(
+                string.IsNullOrWhiteSpace(message) ? "The calculation could not be completed." : message,
+                "Calculation Error",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
 
         #endregion

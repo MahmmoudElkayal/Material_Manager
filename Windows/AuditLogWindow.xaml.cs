@@ -1,0 +1,69 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Media;
+using ConstructionMaterialManager.Models;
+using ConstructionMaterialManager.Security;
+
+namespace ConstructionMaterialManager.Windows
+{
+    /// <summary>
+    /// Read-only audit log viewer with hash-chain integrity verification.
+    /// </summary>
+    public partial class AuditLogWindow : Window
+    {
+        private static readonly SolidColorBrush VerifiedBackground = new SolidColorBrush(Color.FromRgb(0xE8, 0xF5, 0xE9));
+        private static readonly SolidColorBrush VerifiedBorder = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
+        private static readonly SolidColorBrush VerifiedTextColor = new SolidColorBrush(Color.FromRgb(0x1B, 0x5E, 0x20));
+        private static readonly SolidColorBrush TamperedBackground = new SolidColorBrush(Color.FromRgb(0xFF, 0xEB, 0xEE));
+        private static readonly SolidColorBrush TamperedBorder = new SolidColorBrush(Color.FromRgb(0xE5, 0x73, 0x73));
+        private static readonly SolidColorBrush TamperedTextColor = new SolidColorBrush(Color.FromRgb(0xB7, 0x1C, 0x1C));
+
+        private readonly AuditService _auditService;
+
+        public AuditLogWindow(AuditService auditService)
+        {
+            ArgumentNullException.ThrowIfNull(auditService);
+
+            _auditService = auditService;
+            InitializeComponent();
+            LoadAudit();
+        }
+
+        private void LoadAudit()
+        {
+            IReadOnlyList<AuditEntry> entries = _auditService.GetEntries();
+            AuditEntriesGrid.ItemsSource = entries.Reverse().ToList();
+            EntryCountText.Text = $"{entries.Count} entry(ies)";
+
+            AuditVerificationResult verification = _auditService.VerifyIntegrity();
+
+            if (verification.IsValid)
+            {
+                IntegrityBanner.Background = VerifiedBackground;
+                IntegrityBanner.BorderBrush = VerifiedBorder;
+                IntegrityText.Foreground = VerifiedTextColor;
+                IntegrityText.Text =
+                    $"INTEGRITY VERIFIED — {verification.EntryCount} entry(ies) — {verification.Message}";
+            }
+            else
+            {
+                IntegrityBanner.Background = TamperedBackground;
+                IntegrityBanner.BorderBrush = TamperedBorder;
+                IntegrityText.Foreground = TamperedTextColor;
+                IntegrityText.Text = $"TAMPER DETECTED — {verification.Message}";
+            }
+        }
+
+        private void Refresh_Click(object sender, RoutedEventArgs e)
+        {
+            LoadAudit();
+        }
+
+        private void Close_Click(object sender, RoutedEventArgs e)
+        {
+            DialogResult = false;
+        }
+    }
+}

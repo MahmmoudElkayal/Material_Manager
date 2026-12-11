@@ -16,9 +16,6 @@
                 <DataTrigger Binding="{Binding Status}" Value="Pending">
                     <Setter Property="Background" Value="#FFF3E0"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding Category}" Value="Steel">
-                    <Setter Property="FontStyle" Value="Normal"/>
-                </DataTrigger>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="#BBDEFB"/>
                 </Trigger>
@@ -78,7 +75,8 @@
                     <Button x:Name="DeleteOrderBtn" Content="✕ Delete"
                             Click="Delete_Click"
                             Style="{StaticResource DangerButton}" Margin="0,0,8,0"
-                            IsEnabled="False"/>
+                            IsEnabled="False"
+                            ToolTip="Administrator privileges are required to delete orders"/>
                     <Button Content="📄 Export Summary"
                             Click="ExportSummary_Click"
                             Style="{StaticResource PrimaryButton}"/>
@@ -158,6 +156,7 @@
                 <DataGridTextColumn Header="Total (EGP)" Binding="{Binding Total, StringFormat=N2}" Width="110"/>
                 <DataGridTextColumn Header="Date" Binding="{Binding Date, StringFormat=yyyy-MM-dd}" Width="100"/>
                 <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="90"/>
+                <DataGridTextColumn Header="Created By" Binding="{Binding CreatedBy}" Width="95"/>
             </DataGrid.Columns>
         </DataGrid>
 

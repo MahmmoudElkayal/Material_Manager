@@ -1,10 +1,27 @@
 ﻿<Window x:Class="ConstructionMaterialManager.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:ConstructionMaterialManager.Windows"
         Title="Construction Material Manager" Height="700" Width="1000"
         MinHeight="600" MinWidth="800"
         Background="{StaticResource LightBgBrush}"
         Closing="Window_Closing">
+
+    <Window.InputBindings>
+        <KeyBinding Key="S" Modifiers="Control" Command="ApplicationCommands.Save"/>
+        <KeyBinding Key="S" Modifiers="Control,Shift" Command="{x:Static local:MainWindow.SaveAsCommand}"/>
+        <KeyBinding Key="O" Modifiers="Control" Command="ApplicationCommands.Open"/>
+    </Window.InputBindings>
+
+    <Window.CommandBindings>
+        <CommandBinding Command="ApplicationCommands.Save"
+                        Executed="SaveCommand_Executed"
+                        CanExecute="SaveCommand_CanExecute"/>
+        <CommandBinding Command="{x:Static local:MainWindow.SaveAsCommand}"
+                        Executed="SaveAsCommand_Executed"/>
+        <CommandBinding Command="ApplicationCommands.Open"
+                        Executed="LoadCommand_Executed"/>
+    </Window.CommandBindings>
 
     <Window.Resources>
         <!-- Category color converter done via DataTriggers on row style -->
@@ -36,17 +53,21 @@
 
         <!-- ===== MENU BAR ===== -->
         <Menu DockPanel.Dock="Top" Background="{StaticResource PrimaryBrush}" Foreground="White" FontSize="13">
-            <Menu.ItemContainerStyle>
-                <Style TargetType="MenuItem">
-                    <Setter Property="Foreground" Value="AntiqueWhite"/>
-                    <Setter Property="Padding" Value="10,5"/>
-                </Style>
-            </Menu.ItemContainerStyle>
             <MenuItem Header="_File">
-                <MenuItem Header="_Save" Click="Save_Click" InputGestureText="Ctrl+S"/>
-                <MenuItem Header="_Load" Click="Load_Click"/>
+                <MenuItem Header="_Save" Command="ApplicationCommands.Save" InputGestureText="Ctrl+S"/>
+                <MenuItem Header="Save _As..." Command="{x:Static local:MainWindow.SaveAsCommand}"
+                          InputGestureText="Ctrl+Shift+S"/>
+                <MenuItem Header="Save _Encrypted (.cmm)..." Click="SaveEncrypted_Click"/>
+                <MenuItem Header="_Load / Import..." Command="ApplicationCommands.Open" InputGestureText="Ctrl+O"/>
                 <Separator/>
-                <MenuItem Header="_Exit" Click="Exit_Click"/>
+                <MenuItem Header="E_xit" Click="Exit_Click"/>
+            </MenuItem>
+            <MenuItem Header="_Security">
+                <MenuItem Header="_Change Password..." Click="ChangePassword_Click"/>
+                <MenuItem x:Name="ManageUsersMenuItem" Header="_Manage Users..." Click="ManageUsers_Click"/>
+                <MenuItem x:Name="AuditLogMenuItem" Header="_Audit Log..." Click="AuditLog_Click"/>
+                <Separator/>
+                <MenuItem Header="_Lock / Switch User" Click="LockSwitchUser_Click"/>
             </MenuItem>
             <MenuItem Header="_Help">
                 <MenuItem Header="_About" Click="About_Click"/>
@@ -56,7 +77,12 @@
         <!-- ===== STATUS BAR ===== -->
         <StatusBar DockPanel.Dock="Bottom" Background="{StaticResource PrimaryBrush}" Height="28">
             <StatusBarItem>
-                <TextBlock x:Name="StatusText" Text="Ready" Foreground="White" FontSize="12"/>
+                <TextBlock x:Name="UserStatusText" Text="User: —" Foreground="White"
+                           FontSize="12" FontWeight="SemiBold"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="StatusText" Text="Ready" Foreground="#B0BEC5" FontSize="12"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
@@ -64,7 +90,7 @@
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock Text="v1.0" Foreground="#B0BEC5" FontSize="12"/>
+                <TextBlock Text="v2.0" Foreground="#B0BEC5" FontSize="12"/>
             </StatusBarItem>
         </StatusBar>
 
@@ -122,13 +148,22 @@
                             <TextBlock Text="TOTAL SPENT" FontSize="11" FontWeight="Bold" Foreground="#9E9E9E"/>
                             <TextBlock x:Name="TotalSpentCard" Text="EGP 0" FontSize="28" FontWeight="Bold"
                                        Foreground="{StaticResource SuccessBrush}" Margin="0,4,0,0"/>
-                            <TextBlock Text="This Month" FontSize="13" Foreground="#757575"/>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="SpendScopeLabel" Text="This Month" FontSize="13"
+                                           Foreground="#757575" VerticalAlignment="Center"/>
+                                <Button x:Name="SpendScopeToggleBtn" Content="All Time"
+                                        Click="SpendScopeToggle_Click"
+                                        Style="{StaticResource SecondaryButton}"
+                                        FontSize="11" Padding="8,2" Margin="8,0,0,0"
+                                        ToolTip="Switch between this month and all-time spending"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </Grid>
 
                 <!-- ===== ADD MATERIAL SECTION ===== -->
-                <GroupBox Header="Add New Material" Style="{StaticResource CardGroupBox}" Margin="0,0,0,10">
+                <GroupBox x:Name="AddMaterialGroup" Header="Add New Material"
+                          Style="{StaticResource CardGroupBox}" Margin="0,0,0,10">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*"/>
@@ -138,6 +173,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
@@ -182,6 +218,11 @@
                                 Content="+ Add Material" Click="AddMaterial_Click"
                                 Style="{StaticResource PrimaryButton}"
                                 IsEnabled="False"/>
+
+                        <TextBlock x:Name="AdminOnlyHint" Grid.Row="2" Grid.ColumnSpan="5"
+                                   Text="(Admin Only — ask an administrator to add or edit materials)"
+                                   FontSize="11" Foreground="#9E9E9E" Margin="0,6,0,0"
+                                   Visibility="Collapsed"/>
                     </Grid>
                 </GroupBox>
 
@@ -196,15 +237,29 @@
                             <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="100"/>
                             <DataGridTextColumn Header="Unit" Binding="{Binding Unit}" Width="70"/>
                             <DataGridTextColumn Header="Price/Unit (EGP)" Binding="{Binding UnitPrice, StringFormat=N2}" Width="130"/>
+                            <DataGridTemplateColumn Header="Edit" Width="60">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="✎" Click="EditMaterial_Click"
+                                                Tag="{Binding}"
+                                                IsEnabled="{Binding IsAdminUser, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                Background="{StaticResource AccentBrush}"
+                                                Foreground="White" BorderThickness="0"
+                                                Width="30" Height="24" FontWeight="Bold"
+                                                Cursor="Hand" ToolTip="Edit material (Admin only)"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="Delete" Width="70">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Button Content="✕" Click="DeleteMaterial_Click"
                                                 Tag="{Binding}"
+                                                IsEnabled="{Binding IsAdminUser, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 Background="{StaticResource DangerBrush}"
                                                 Foreground="White" BorderThickness="0"
                                                 Width="30" Height="24" FontWeight="Bold"
-                                                Cursor="Hand"/>
+                                                Cursor="Hand" ToolTip="Delete material (Admin only)"/>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

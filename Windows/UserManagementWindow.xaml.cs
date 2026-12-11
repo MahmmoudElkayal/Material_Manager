@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using ConstructionMaterialManager.Models;
+using ConstructionMaterialManager.Security;
+using ConstructionMaterialManager.Services;
+
+namespace ConstructionMaterialManager.Windows
+{
+    /// <summary>
+    /// Administrator-only account management dialog: create users, toggle active state,
+    /// switch roles, reset passwords, and clear lockouts.
+    /// </summary>
+    public partial class UserManagementWindow : Window
+    {
+        private static readonly SolidColorBrush SuccessBackground = new SolidColorBrush(Color.FromRgb(0xE8, 0xF5, 0xE9));
+        private static readonly SolidColorBrush SuccessBorder = new SolidColorBrush(Color.FromRgb(0x81, 0xC7, 0x84));
+        private static readonly SolidColorBrush SuccessTextColor = new SolidColorBrush(Color.FromRgb(0x1B, 0x5E, 0x20));
+        private static readonly SolidColorBrush ErrorBackground = new SolidColorBrush(Color.FromRgb(0xFF, 0xEB, 0xEE));
+        private static readonly SolidColorBrush ErrorBorder = new SolidColorBrush(Color.FromRgb(0xE5, 0x73, 0x73));
+        private static readonly SolidColorBrush ErrorTextColor = new SolidColorBrush(Color.FromRgb(0xB7, 0x1C, 0x1C));
+
+        private readonly AuthService _authService;
+
+        public UserManagementWindow(AuthService authService)
+        {
+            ArgumentNullException.ThrowIfNull(authService);
+
+            _authService = authService;
+            InitializeComponent();
+
+            bool isAdmin = _authService.IsAdmin;
+            UsernameBox.IsEnabled = isAdmin;
+            AddPasswordBox.IsEnabled = isAdmin;
+            RoleCombo.IsEnabled = isAdmin;
+            CreateUserButton.IsEnabled = isAdmin;
+
+            RefreshGrid();
+
+            if (!isAdmin)
+                ShowError("Administrator privileges are required to manage users.");
+
+            Loaded += (_, _) =>
+            {
+                if (isAdmin)
+                    UsernameBox.Focus();
+            };
+        }
+
+        private UserAccount? SelectedUser => UsersDataGrid.SelectedItem as UserAccount;
+
+        private void RefreshGrid(string? selectUsername = null)
+        {
+            IReadOnlyList<UserAccount> users = _authService.GetUsers();
+            UsersDataGrid.ItemsSource = users;
+
+            if (!string.IsNullOrWhiteSpace(selectUsername))
+            {
+                UserAccount? match = users.FirstOrDefault(u =>
+                    string.Equals(u.Username, selectUsername, StringComparison.OrdinalIgnoreCase));
+
+                if (match is not null)
+                    UsersDataGrid.SelectedItem = match;
+            }
+
+            UpdateActionButtons();
+        }
+
+        private void UpdateActionButtons()
+        {
+            UserAccount? selected = SelectedUser;
+            bool hasSelection = selected is not null;
+
+            ToggleActiveButton.IsEnabled = hasSelection;
+            ToggleRoleButton.IsEnabled = hasSelection;
+            ResetPasswordButton.IsEnabled = hasSelection;
+            UnlockAccountButton.IsEnabled = hasSelection
+                && selected is not null
+                && (selected.FailedLoginAttempts > 0 || selected.LockoutUntilUtc is not null);
+        }
+
+        private void UsersDataGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            UpdateActionButtons();
+        }
+
+        private void CreateUser_Click(object sender, RoutedEventArgs e)
+        {
+            string username = UsernameBox.Text.Trim();
+            string password = AddPasswordBox.Password;
+
+            string roleText = (RoleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "User";
+            UserRole role = string.Equals(roleText, "Admin", StringComparison.OrdinalIgnoreCase)
+                ? UserRole.Admin
+                : UserRole.User;
+
+            OperationResult<UserAccount> result = _authService.CreateUser(username, password, role);
+
+            if (result.Success)
+            {
+                UsernameBox.Clear();
+                AddPasswordBox.Clear();
+                RoleCombo.SelectedIndex = 0;
+                ShowSuccess($"User '{username.Trim()}' was created.");
+                RefreshGrid(username.Trim());
+                UsernameBox.Focus();
+            }
+            else
+            {
+                ShowError(result.ErrorMessage);
+                AddPasswordBox.Clear();
+                AddPasswordBox.Focus();
+                RefreshGrid();
+            }
+        }
+
+        private void ToggleActive_Click(object sender, RoutedEventArgs e)
+        {
+            UserAccount? selected = SelectedUser;
+            if (selected is null)
+                return;
+
+            bool makeActive = !selected.IsActive;
+            OperationResult result = _authService.SetUserActive(selected.Username, makeActive);
+
+            HandleResult(
+                result,
+                $"User '{selected.Username}' was {(makeActive ? "activated" : "deactivated")}.",
+                selected.Username);
+        }
+
+        private void ToggleRole_Click(object sender, RoutedEventArgs e)
+        {
+            UserAccount? selected = SelectedUser;
+            if (selected is null)
+                return;
+
+            UserRole newRole = selected.Role == UserRole.Admin ? UserRole.User : UserRole.Admin;
+            OperationResult result = _authService.SetUserRole(selected.Username, newRole);
+
+            HandleResult(
+                result,
+                $"User '{selected.Username}' is now {(newRole == UserRole.Admin ? "an Administrator" : "a standard User")}.",
+                selected.Username);
+        }
+
+        private void ResetPassword_Click(object sender, RoutedEventArgs e)
+        {
+            UserAccount? selected = SelectedUser;
+            if (selected is null)
+                return;
+
+            var prompt = new PasswordPromptWindow(
+                $"Reset Password: {selected.Username}",
+                "Enter a new password for this account:",
+                requireConfirmation: true,
+                enforcePolicy: true)
+            {
+                Owner = this
+            };
+
+            if (prompt.ShowDialog() != true)
+                return;
+
+            OperationResult result = _authService.ResetUserPassword(
+                selected.Username,
+                prompt.EnteredPassword);
+
+            HandleResult(result, $"Password for '{selected.Username}' was reset.", selected.Username);
+        }
+
+        private void UnlockAccount_Click(object sender, RoutedEventArgs e)
+        {
+            UserAccount? selected = SelectedUser;
+            if (selected is null)
+                return;
+
+            OperationResult result = _authService.UnlockUser(selected.Username);
+            HandleResult(result, $"Account '{selected.Username}' was unlocked.", selected.Username);
+        }
+
+        private void Close_Click(object sender, RoutedEventArgs e)
+        {
+            DialogResult = false;
+        }
+
+        private void AddPasswordBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter)
+            {
+                e.Handled = true;
+                CreateUser_Click(sender, e);
+            }
+        }
+
+        private void HandleResult(OperationResult result, string successMessage, string selectUsername)
+        {
+            if (result.Success)
+                ShowSuccess(successMessage);
+            else
+                ShowError(result.ErrorMessage);
+
+            RefreshGrid(selectUsername);
+        }
+
+        private void ShowSuccess(string message)
+        {
+            ShowBanner(message, SuccessBackground, SuccessBorder, SuccessTextColor);
+        }
+
+        private void ShowError(string message)
+        {
+            ShowBanner(message, ErrorBackground, ErrorBorder, ErrorTextColor);
+        }
+
+        private void ShowBanner(string message, Brush background, Brush borderBrush, Brush foreground)
+        {
+            StatusText.Text = string.IsNullOrWhiteSpace(message) ? "The operation failed." : message;
+            StatusText.Foreground = foreground;
+            StatusBanner.Background = background;
+            StatusBanner.BorderBrush = borderBrush;
+            StatusBanner.Visibility = Visibility.Visible;
+        }
+    }
+}

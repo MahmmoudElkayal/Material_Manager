@@ -27,6 +27,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <Label Content="Material" Style="{StaticResource FormLabel}" Grid.Column="0"/>
@@ -40,7 +41,8 @@
                           SelectionChanged="MaterialComboBox_SelectionChanged"/>
 
                 <TextBox x:Name="OrderQuantityBox" Grid.Row="1" Grid.Column="1" Margin="0,0,8,0"
-                         Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"/>
+                         Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"
+                         TextChanged="OrderQuantityBox_TextChanged"/>
 
                 <TextBox x:Name="OrderPriceBox" Grid.Row="1" Grid.Column="2" Margin="0,0,8,0"
                          Style="{StaticResource InputTextBox}" IsReadOnly="True" Background="#F5F5F5"/>
@@ -53,6 +55,14 @@
                         Content="Create Order" Click="CreateOrder_Click"
                         Style="{StaticResource SuccessButton}"
                         IsEnabled="False"/>
+
+                <!-- Unit conversion / mismatch notice -->
+                <Border x:Name="OrderUnitNoticeBorder" Grid.Row="2" Grid.ColumnSpan="5"
+                        Visibility="Collapsed" CornerRadius="4" Padding="8,6" Margin="0,8,0,0"
+                        BorderThickness="1" Background="#E3F2FD" BorderBrush="#90CAF9">
+                    <TextBlock x:Name="OrderUnitNoticeText" TextWrapping="Wrap" FontSize="12"
+                               Foreground="#1565C0"/>
+                </Border>
             </Grid>
         </GroupBox>
 

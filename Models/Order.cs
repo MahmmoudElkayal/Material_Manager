@@ -8,13 +8,27 @@ namespace ConstructionMaterialManager.Models
     public class Order
     {
         public int OrderNumber { get; set; }
-        public string MaterialName { get; set; }
-        public string Category { get; set; }
+
+        public string MaterialName { get; set; } = string.Empty;
+
+        public string Category { get; set; } = string.Empty;
+
         public decimal Quantity { get; set; }
-        public string Unit { get; set; }
+
+        public string Unit { get; set; } = string.Empty;
+
         public decimal UnitPrice { get; set; }
-        public decimal Total { get; set; } // Quantity * UnitPrice
+
+        /// <summary>Quantity multiplied by unit price (in EGP).</summary>
+        public decimal Total { get; set; }
+
         public DateTime Date { get; set; }
-        public string Status { get; set; } // Pending or Delivered
+
+        /// <summary>Pending or Delivered.</summary>
+        public string Status { get; set; } = "Pending";
+
+        public string Notes { get; set; } = string.Empty;
+
+        public string CreatedBy { get; set; } = string.Empty;
     }
 }

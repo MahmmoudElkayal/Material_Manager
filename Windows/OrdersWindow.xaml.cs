@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using ConstructionMaterialManager.Helpers;
 using ConstructionMaterialManager.Models;
+using ConstructionMaterialManager.Security;
 using Microsoft.Win32;
 
 namespace ConstructionMaterialManager.Windows
@@ -13,16 +14,29 @@ namespace ConstructionMaterialManager.Windows
     {
         #region Fields
 
-        private List<Order> _allOrders;
+        private readonly List<Order> _allOrders;
+        private readonly AuthService _authService;
+        private readonly AuditService _auditService;
+        private readonly Action? _onOrdersChanged;
+
+        private bool _isUpdatingFilters;
 
         #endregion
 
         #region Constructor
 
-        public OrdersWindow(List<Order> orders)
+        public OrdersWindow(
+            List<Order> orders,
+            AuthService authService,
+            AuditService auditService,
+            Action? onOrdersChanged = null)
         {
+            _allOrders = orders ?? new List<Order>();
+            _authService = authService ?? throw new ArgumentNullException(nameof(authService));
+            _auditService = auditService ?? throw new ArgumentNullException(nameof(auditService));
+            _onOrdersChanged = onOrdersChanged;
+
             InitializeComponent();
-            _allOrders = orders;
             ApplyFilters();
         }
 
@@ -36,6 +50,12 @@ namespace ConstructionMaterialManager.Windows
         /// </summary>
         private void ApplyFilters()
         {
+            // Re-entrancy guard: programmatic filter changes must not trigger cascades.
+            if (_isUpdatingFilters)
+            {
+                return;
+            }
+
             // Don't run if data or UI isn't ready yet (called during InitializeComponent)
             if (_allOrders == null || OrdersDataGrid == null || SearchBox == null) return;
 
@@ -44,21 +64,27 @@ namespace ConstructionMaterialManager.Windows
                 IEnumerable<Order> filtered = _allOrders;
 
                 // ── Search filter ──────────────────────────────────────────────
-                string search = SearchBox.Text?.Trim() ?? "";
+                string search = SearchBox.Text?.Trim() ?? string.Empty;
                 if (!string.IsNullOrEmpty(search))
+                {
                     filtered = filtered.Where(o =>
                         o.MaterialName != null &&
                         o.MaterialName.Contains(search, StringComparison.OrdinalIgnoreCase));
+                }
 
                 // ── Category filter ────────────────────────────────────────────
-                string category = (CategoryFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();
+                string category = (CategoryFilter.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? string.Empty;
                 if (!string.IsNullOrEmpty(category) && category != "All")
+                {
                     filtered = filtered.Where(o => o.Category != null && o.Category == category);
+                }
 
                 // ── Status filter ──────────────────────────────────────────────
-                string status = (StatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();
+                string status = (StatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? string.Empty;
                 if (!string.IsNullOrEmpty(status) && status != "All")
+                {
                     filtered = filtered.Where(o => o.Status != null && o.Status == status);
+                }
 
                 // ── Date range filter ──────────────────────────────────────────
                 DateTime? from = FromDatePicker.SelectedDate;
@@ -66,22 +92,36 @@ namespace ConstructionMaterialManager.Windows
 
                 if (from.HasValue && to.HasValue && from > to)
                 {
-                    // Tell the user their date range is invalid instead of silently ignoring it
                     MessageBox.Show(
                         "The 'From' date cannot be after the 'To' date.\nDate filter has been ignored.",
                         "Invalid Date Range",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
-                    // Clear the bad date so it doesn't keep showing the warning on every keystroke
-                    FromDatePicker.SelectedDate = null;
-                    ToDatePicker.SelectedDate = null;
+
+                    // Clear the invalid range without re-triggering ApplyFilters for each change.
+                    _isUpdatingFilters = true;
+                    try
+                    {
+                        FromDatePicker.SelectedDate = null;
+                        ToDatePicker.SelectedDate = null;
+                    }
+                    finally
+                    {
+                        _isUpdatingFilters = false;
+                    }
+
+                    from = null;
+                    to = null;
                 }
-                else
+
+                if (from.HasValue)
                 {
-                    if (from.HasValue)
-                        filtered = filtered.Where(o => o.Date.Date >= from.Value.Date);
-                    if (to.HasValue)
-                        filtered = filtered.Where(o => o.Date.Date <= to.Value.Date);
+                    filtered = filtered.Where(o => o.Date.Date >= from.Value.Date);
+                }
+
+                if (to.HasValue)
+                {
+                    filtered = filtered.Where(o => o.Date.Date <= to.Value.Date);
                 }
 
                 var result = filtered.ToList();
@@ -113,31 +153,20 @@ namespace ConstructionMaterialManager.Windows
 
         private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            try
-            {
-                ApplyFilters();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Search error:\n{ex.Message}", "Error",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            TryApplyFilters("Search");
         }
 
         private void Filter_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            try
-            {
-                ApplyFilters();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Filter error:\n{ex.Message}", "Error",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            TryApplyFilters("Filter");
         }
 
         private void DateFilter_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            TryApplyFilters("Date filter");
+        }
+
+        private void TryApplyFilters(string context)
         {
             try
             {
@@ -145,7 +174,7 @@ namespace ConstructionMaterialManager.Windows
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Date filter error:\n{ex.Message}", "Error",
+                MessageBox.Show($"{context} error:\n{ex.Message}", "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -154,11 +183,21 @@ namespace ConstructionMaterialManager.Windows
         {
             try
             {
-                SearchBox.Clear();
-                CategoryFilter.SelectedIndex = 0;
-                StatusFilter.SelectedIndex = 0;
-                FromDatePicker.SelectedDate = null;
-                ToDatePicker.SelectedDate = null;
+                // Batch the resets so filters run exactly once at the end.
+                _isUpdatingFilters = true;
+                try
+                {
+                    SearchBox.Clear();
+                    CategoryFilter.SelectedIndex = 0;
+                    StatusFilter.SelectedIndex = 0;
+                    FromDatePicker.SelectedDate = null;
+                    ToDatePicker.SelectedDate = null;
+                }
+                finally
+                {
+                    _isUpdatingFilters = false;
+                }
+
                 ApplyFilters();
             }
             catch (Exception ex)
@@ -176,9 +215,23 @@ namespace ConstructionMaterialManager.Windows
         private void UpdateStats(List<Order> displayedOrders)
         {
             StatOrderCount.Text = displayedOrders.Count.ToString();
-            StatTotal.Text = displayedOrders.Sum(o => o.Total).ToString("N2");
             StatPending.Text = displayedOrders.Count(o => o.Status == "Pending").ToString();
             StatDelivered.Text = displayedOrders.Count(o => o.Status == "Delivered").ToString();
+
+            try
+            {
+                decimal total = 0m;
+                foreach (var order in displayedOrders)
+                {
+                    total = checked(total + order.Total);
+                }
+
+                StatTotal.Text = total.ToString("N2");
+            }
+            catch (OverflowException)
+            {
+                StatTotal.Text = "Too large";
+            }
         }
 
         #endregion
@@ -191,21 +244,27 @@ namespace ConstructionMaterialManager.Windows
         }
 
         /// <summary>
-        /// Enables Mark Delivered only if selected order is Pending.
-        /// Enables Delete whenever any order is selected.
+        /// Enables Mark Delivered only if the selected order is Pending.
+        /// Delete is enabled only for administrators with a selected order.
         /// </summary>
         private void UpdateActionButtons()
         {
+            bool isAdmin = _authService.IsAdmin;
+
             if (OrdersDataGrid.SelectedItem is Order selected)
             {
                 MarkDeliveredBtn.IsEnabled = selected.Status == "Pending";
-                DeleteOrderBtn.IsEnabled = true;
+                DeleteOrderBtn.IsEnabled = isAdmin;
             }
             else
             {
                 MarkDeliveredBtn.IsEnabled = false;
                 DeleteOrderBtn.IsEnabled = false;
             }
+
+            DeleteOrderBtn.ToolTip = isAdmin
+                ? "Delete the selected order"
+                : "Administrator privileges are required to delete orders";
         }
 
         #endregion
@@ -218,12 +277,29 @@ namespace ConstructionMaterialManager.Windows
             if (OrdersDataGrid.SelectedItem is not Order selected) return;
 
             selected.Status = "Delivered";
+            _auditService.Log(
+                _authService.CurrentUser?.Username ?? string.Empty,
+                "ORDER_DELIVERED",
+                selected.MaterialName,
+                $"Order #{selected.OrderNumber}");
+
+            _onOrdersChanged?.Invoke();
             ApplyFilters(); // Refresh DataGrid and stats
         }
 
-        /// <summary>Deletes the selected order after confirming with the user.</summary>
+        /// <summary>Deletes the selected order after confirming with the user (Admin only).</summary>
         private void Delete_Click(object sender, RoutedEventArgs e)
         {
+            if (!_authService.IsAdmin)
+            {
+                MessageBox.Show(
+                    "Administrator privileges are required to delete orders.",
+                    "Access Denied",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             if (OrdersDataGrid.SelectedItem is not Order selected) return;
 
             var result = MessageBox.Show(
@@ -235,6 +311,13 @@ namespace ConstructionMaterialManager.Windows
             if (result == MessageBoxResult.Yes)
             {
                 _allOrders.Remove(selected);
+                _auditService.Log(
+                    _authService.CurrentUser?.Username ?? string.Empty,
+                    "ORDER_DELETED",
+                    selected.MaterialName,
+                    $"Order #{selected.OrderNumber}");
+
+                _onOrdersChanged?.Invoke();
                 ApplyFilters();
             }
         }
@@ -252,15 +335,32 @@ namespace ConstructionMaterialManager.Windows
                 Title = "Export Order Summary"
             };
 
-            if (saveDialog.ShowDialog() == true)
+            if (saveDialog.ShowDialog() != true)
             {
-                var displayed = OrdersDataGrid.ItemsSource as List<Order> ?? _allOrders;
-                if (FileHelper.ExportSummaryToTxt(displayed, saveDialog.FileName))
-                {
-                    MessageBox.Show("Summary exported successfully!", "Export Complete",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
-                }
+                return;
             }
+
+            var displayed = OrdersDataGrid.ItemsSource as List<Order> ?? _allOrders;
+            var result = FileHelper.ExportSummaryToTxt(
+                displayed,
+                saveDialog.FileName,
+                _authService.CurrentUser?.Username);
+
+            if (!result.Success)
+            {
+                MessageBox.Show(result.ErrorMessage, "Export Failed",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            _auditService.Log(
+                _authService.CurrentUser?.Username ?? string.Empty,
+                "ORDERS_EXPORTED",
+                System.IO.Path.GetFileName(saveDialog.FileName),
+                $"{displayed.Count} order(s)");
+
+            MessageBox.Show("Summary exported successfully!", "Export Complete",
+                MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         #endregion

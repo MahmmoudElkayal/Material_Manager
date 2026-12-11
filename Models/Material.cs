@@ -5,9 +5,15 @@
     /// </summary>
     public class Material
     {
-        public string Name { get; set; }
-        public string Category { get; set; } // Concrete, Steel, Paint, Tiles, General
-        public string Unit { get; set; }     // Ton, kg, m³, m², Liter, Piece
-        public decimal UnitPrice { get; set; } // Price in EGP
+        public string Name { get; set; } = string.Empty;
+
+        /// <summary>One of: Concrete, Steel, Paint, Tiles, General.</summary>
+        public string Category { get; set; } = string.Empty;
+
+        /// <summary>One of: Ton, kg, m³, m², Liter, Piece.</summary>
+        public string Unit { get; set; } = string.Empty;
+
+        /// <summary>Price per unit in EGP.</summary>
+        public decimal UnitPrice { get; set; }
     }
 }

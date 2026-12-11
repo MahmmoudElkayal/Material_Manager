@@ -1,0 +1,86 @@
+<Window x:Class="ConstructionMaterialManager.Windows.EditMaterialWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Edit Material" Width="460" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource LightBgBrush}" ShowInTaskbar="False">
+
+    <Window.Resources>
+        <Style x:Key="NeutralButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="#E0E0E0"/>
+            <Setter Property="Foreground" Value="#424242"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#BDBDBD"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel>
+
+        <!-- HEADER -->
+        <Border Background="{StaticResource PrimaryBrush}" Padding="24,20">
+            <StackPanel>
+                <TextBlock Text="✏ Edit Material" FontSize="20" FontWeight="Bold" Foreground="White"/>
+                <TextBlock Text="Update the catalog details. Changes are validated as you type."
+                           FontSize="12" Foreground="#CFD8DC" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- FORM CARD -->
+        <Border Background="{StaticResource CardBgBrush}" BorderBrush="#E0E0E0"
+                BorderThickness="1" CornerRadius="4" Margin="20" Padding="20">
+            <StackPanel>
+
+                <!-- VALIDATION BANNER -->
+                <Border x:Name="ValidationBanner" Visibility="Collapsed"
+                        Background="#FFEBEE" BorderBrush="#E57373" BorderThickness="1"
+                        CornerRadius="4" Padding="10,8" Margin="0,0,0,14">
+                    <TextBlock x:Name="ValidationText" Foreground="#B71C1C" FontSize="12" TextWrapping="Wrap"/>
+                </Border>
+
+                <Label Content="Material Name" Style="{StaticResource FormLabel}"/>
+                <TextBox x:Name="NameBox" Style="{StaticResource InputTextBox}" MaxLength="100"
+                         TextChanged="Input_TextChanged" Margin="0,0,0,12"/>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0">
+                        <Label Content="Category" Style="{StaticResource FormLabel}"/>
+                        <ComboBox x:Name="CategoryCombo" Style="{StaticResource InputComboBox}"
+                                  SelectionChanged="Input_SelectionChanged"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2">
+                        <Label Content="Unit" Style="{StaticResource FormLabel}"/>
+                        <ComboBox x:Name="UnitCombo" Style="{StaticResource InputComboBox}"
+                                  SelectionChanged="Input_SelectionChanged"/>
+                    </StackPanel>
+                </Grid>
+
+                <Label Content="Unit Price (EGP)" Style="{StaticResource FormLabel}"/>
+                <TextBox x:Name="PriceBox" Style="{StaticResource InputTextBox}"
+                         TextChanged="Input_TextChanged" Margin="0,0,0,4"/>
+
+                <TextBlock Text="Enter a positive price up to 100,000,000."
+                           FontSize="11" Foreground="#757575" Margin="0,0,0,12" TextWrapping="Wrap"/>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <Button x:Name="CancelButton" Content="Cancel" IsCancel="True"
+                            Click="Cancel_Click" Style="{StaticResource NeutralButton}"
+                            MinWidth="90" Margin="0,0,8,0"/>
+                    <Button x:Name="SaveButton" Content="Save" IsDefault="True" IsEnabled="False"
+                            Click="Save_Click" Style="{StaticResource PrimaryButton}" MinWidth="100"/>
+                </StackPanel>
+
+            </StackPanel>
+        </Border>
+
+    </StackPanel>
+</Window>
